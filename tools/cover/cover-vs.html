@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Store cover image, "VS" version (itch.io etc., 630x500). Render with tools/cover/render.ps1.
+     Two leaders face off across a lightning split (cyan vs. red) over flying cards; the logo is one line, sized for
+     itch's 315x250 browse thumbnails. Sprites come from the R2 bucket (MB.ASSET_BASE). -->
+<html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:630px;height:500px;overflow:hidden;background:#07041a}
+#c{position:relative;width:630px;height:500px;overflow:hidden;font-family:'Segoe UI',sans-serif}
+.side{position:absolute;inset:0}
+/* the two halves, split by a jagged bolt */
+#blue{background:radial-gradient(ellipse 70% 80% at 18% 38%,#2fd6ff 0%,#1167d8 32%,#16206e 62%,#07041a 100%);
+  clip-path:polygon(0 0,352px 0,330px 120px,352px 128px,300px 268px,324px 274px,268px 500px,0 500px)}
+#red{background:radial-gradient(ellipse 70% 80% at 82% 38%,#ff7a3c 0%,#e8174a 30%,#6e0f45 62%,#1a0414 100%);
+  clip-path:polygon(352px 0,630px 0,630px 500px,268px 500px,324px 274px,300px 268px,352px 128px,330px 120px)}
+/* speed lines and halftone on each half */
+.rays{position:absolute;width:1400px;height:1400px;margin:-700px 0 0 -700px;
+  -webkit-mask:radial-gradient(circle,transparent 8%,#000 30%,transparent 62%);mask:radial-gradient(circle,transparent 8%,#000 30%,transparent 62%)}
+#blue .rays{left:18%;top:38%;background:repeating-conic-gradient(rgba(190,250,255,.16) 0 2deg,transparent 2deg 9deg)}
+#red .rays{left:82%;top:38%;background:repeating-conic-gradient(rgba(255,220,190,.16) 0 2deg,transparent 2deg 9deg)}
+.dots{position:absolute;inset:0;opacity:.28;background-size:9px 9px}
+#blue .dots{background-image:radial-gradient(circle,#9ff3ff 1.3px,transparent 1.6px);
+  -webkit-mask:linear-gradient(100deg,transparent 30%,#000 60%);mask:linear-gradient(100deg,transparent 30%,#000 60%)}
+#red .dots{background-image:radial-gradient(circle,#ffc0a0 1.3px,transparent 1.6px);
+  -webkit-mask:linear-gradient(260deg,transparent 30%,#000 60%);mask:linear-gradient(260deg,transparent 30%,#000 60%)}
+/* the bolt itself: a glowing line along the split */
+#bolt{position:absolute;inset:0;pointer-events:none}
+/* fighters */
+.ch{position:absolute;top:6px}
+#me{left:-70px;height:600px;filter:drop-shadow(0 0 2px #fff) drop-shadow(0 0 16px #2fd6ff) drop-shadow(10px 0 0 rgba(10,30,90,.6))}
+#foe{right:-86px;height:600px;filter:drop-shadow(0 0 2px #fff) drop-shadow(0 0 16px #ff4a3c) drop-shadow(-10px 0 0 rgba(90,10,40,.6))}
+/* cards flying through the clash */
+.card{position:absolute;width:66px;height:92px;border-radius:8px;overflow:hidden;
+  background:#1a1030;border:3px solid var(--r);box-shadow:0 0 0 2px #0008,0 0 16px var(--r),0 8px 10px rgba(0,0,0,.55)}
+.card img{position:absolute;left:50%;top:4px;width:64px;transform:translateX(-50%)}
+.card::after{content:'';position:absolute;inset:0;background:linear-gradient(130deg,rgba(255,255,255,.45) 0%,transparent 28%,transparent 70%,rgba(255,255,255,.18) 100%)}
+.card b{position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;z-index:2;
+  display:grid;place-items:center;font:900 12px 'Segoe UI';color:#fff;background:radial-gradient(#5ab0ff,#1a3f9e);border:2px solid #fff}
+.card i{position:absolute;left:0;right:0;bottom:0;height:16px;z-index:2;font:normal 900 9px/16px 'Segoe UI';text-align:center;
+  color:#fff;background:rgba(10,4,30,.82);letter-spacing:.5px}
+.card u{position:absolute;bottom:18px;z-index:2;width:20px;height:20px;border-radius:50%;text-decoration:none;
+  display:grid;place-items:center;font:900 11px 'Segoe UI';color:#fff;border:2px solid #fff}
+.card u.a{left:2px;background:#e8174a}.card u.h{right:2px;background:#1fae5a}
+/* the VS mark in the middle of the clash */
+#flash{position:absolute;left:318px;top:206px;width:260px;height:260px;margin:-130px 0 0 -130px;border-radius:50%;
+  background:radial-gradient(circle,#fff 0%,rgba(255,250,200,.9) 14%,rgba(255,220,120,.35) 34%,transparent 62%)}
+#burst{position:absolute;left:318px;top:206px;width:200px;height:200px;margin:-100px 0 0 -100px;
+  background:#ffe14a;clip-path:polygon(50% 0,58% 32%,86% 10%,70% 40%,100% 44%,72% 58%,92% 86%,60% 70%,50% 100%,42% 70%,10% 88%,30% 58%,0 46%,30% 40%,14% 12%,42% 32%);
+  transform:rotate(8deg);filter:drop-shadow(0 0 10px #ffb400)}
+#vs{position:absolute;left:318px;top:204px;transform:translate(-50%,-50%) skewX(-10deg);
+  font:italic 900 88px/1 'Segoe UI Black','Arial Black',sans-serif;letter-spacing:-4px;
+  color:#fff;-webkit-text-stroke:3px #1a0630;paint-order:stroke fill;
+  text-shadow:4px 5px 0 #1a0630,-4px 0 0 #2fd6ff,4px 0 0 #ff2e5a}
+/* bottom shade, logo, tagline */
+#shade{position:absolute;left:0;right:0;bottom:0;height:200px;background:linear-gradient(transparent,rgba(7,4,26,.82) 48%,#07041a 90%)}
+#logo{position:absolute;left:0;right:0;bottom:62px;text-align:center;white-space:nowrap;transform:rotate(-4deg)}
+#logo span{display:inline-block;font:italic 900 84px/0.9 'Segoe UI Black','Arial Black',sans-serif;letter-spacing:-2px;
+  -webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-stroke:1.5px rgba(255,255,255,.35);padding:0 6px}
+#logo .m{background-image:linear-gradient(#fff 18%,#b8f6ff 52%,#2fd6ff 80%);filter:drop-shadow(0 5px 0 #0b2a6e) drop-shadow(0 0 18px #2fd6ff)}
+#logo .b{background-image:linear-gradient(#fff 18%,#ffd0c0 52%,#ff3d5e 80%);filter:drop-shadow(0 5px 0 #5e0a2a) drop-shadow(0 0 18px #ff3d5e)}
+#tag{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);white-space:nowrap;
+  font:900 18px 'Segoe UI';letter-spacing:2.5px;color:#14061f;background:linear-gradient(90deg,#8ff0ff,#fff 50%,#ffb0c0);
+  padding:5px 18px 6px;clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);box-shadow:0 0 18px rgba(255,255,255,.4)}
+#online{position:absolute;left:50%;top:16px;transform:translateX(-50%) rotate(-3deg);white-space:nowrap;
+  font:italic 900 17px 'Segoe UI';letter-spacing:2px;color:#fff;background:#14061f;border:2px solid #ffe14a;border-radius:20px;
+  padding:3px 16px 4px;box-shadow:0 0 14px rgba(255,225,74,.7),0 4px 0 rgba(0,0,0,.5)}
+#online em{font-style:normal;color:#ffe14a}
+#frame{position:absolute;inset:5px;border:2px solid rgba(255,255,255,.35);border-radius:14px;pointer-events:none;box-shadow:inset 0 0 40px rgba(0,0,0,.6)}
+.spark{position:absolute;color:#fff;font:18px 'Segoe UI Symbol';text-shadow:0 0 10px #fff}
+</style></head><body><div id="c">
+<div id="blue" class="side"><div class="rays"></div><div class="dots"></div></div>
+<div id="red" class="side"><div class="rays"></div><div class="dots"></div></div>
+<svg id="bolt" width="630" height="500"><polyline points="352,0 330,120 352,128 300,268 324,274 268,500"
+  fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="miter" style="filter:drop-shadow(0 0 6px #fff) drop-shadow(0 0 14px #ffe14a)"/></svg>
+
+<img id="me" class="ch" data-s="nikita/special" alt="">
+<img id="foe" class="ch" data-s="dani/special" alt="">
+
+<div id="flash"></div>
+<div id="burst"></div>
+<!-- cards flung across the clash (rarity colors from MB.RARITY) -->
+<div class="card" style="--r:#ffc93c;left:206px;top:262px;transform:rotate(-18deg)"><b>5</b><img data-p="velour"><u class="a">4</u><u class="h">6</u><i>LEGENDARY</i></div>
+<div class="card" style="--r:#b35cff;left:354px;top:258px;transform:rotate(16deg)"><b>3</b><img data-p="cupid"><u class="a">3</u><u class="h">3</u><i>EPIC</i></div>
+<div class="card" style="--r:#4aa3ff;left:432px;top:92px;transform:rotate(24deg) scale(.78)"><b>2</b><img data-p="dani-sugar"><u class="a">2</u><u class="h">3</u><i>RARE</i></div>
+<div class="card" style="--r:#ff5fa2;left:128px;top:96px;transform:rotate(-26deg) scale(.72)"><b>4</b><img data-p="shino-okita"><u class="a">5</u><u class="h">2</u><i>FUSION</i></div>
+<div id="vs">VS</div>
+<span class="spark" style="left:262px;top:150px">✦</span>
+<span class="spark" style="left:382px;top:176px;font-size:13px">✦</span>
+<span class="spark" style="left:300px;top:286px;font-size:12px">✦</span>
+
+<div id="shade"></div>
+<div id="online">⚔ <em>ONLINE</em> PvP CARD BATTLER</div>
+<div id="logo"><span class="m">MIKU</span><span class="b">BATTLE</span></div>
+<div id="tag">300+ miku.gg CHARACTERS · FREE</div>
+<div id="frame"></div>
+</div>
+<script src="../../game/js/config.js"></script>
+<script src="../../game/assets/manifest.js"></script>
+<script>
+// full-size sprites (data-s="<character>/<role>") and portraits (data-p="<character>") from the bucket, via the manifest
+const char = (id) => MIKU_MANIFEST.characters.find((c) => c.id === id);
+document.querySelectorAll('[data-s]').forEach((im) => {
+  const [id, role] = im.dataset.s.split('/');
+  im.src = MB.asset(char(id).sprites[role]);
+});
+document.querySelectorAll('[data-p]').forEach((im) => { im.src = MB.asset(char(im.dataset.p).portrait); });
+</script>
+</body></html>
