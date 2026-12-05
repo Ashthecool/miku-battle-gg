@@ -1,0 +1,61 @@
+# Publishes the game/ folder to itch.io with butler whenever it changes on main, so the itch page plays the same
+# version as miku-battle.org. That matters for PvP: players only meet others on exactly the same cards and rules
+# (MB.Net.build() in game/js/net.js), so a stale itch upload would be cut off from everyone on the website.
+#
+# Needs the repository secret ITCH_API_KEY (itch.io > Settings > API keys).
+# The target (user/game) is found by looking up the key's games for one titled "Miku Battle"; set the repository
+# variable ITCH_TARGET (e.g. someone/miku-battle) to name it instead.
+# One-time, after the first run: on itch, edit the game, tick "This file will be played in the browser" on the
+# "html" upload this creates, and delete the old hand-uploaded zip.
+name: Deploy to itch.io
+
+on:
+  push:
+    branches: [main]
+    paths: ['game/**', '.github/workflows/itch.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: itch
+  cancel-in-progress: true
+
+jobs:
+  butler:
+    runs-on: ubuntu-latest
+    env:
+      BUTLER_API_KEY: ${{ secrets.ITCH_API_KEY }}
+      ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Find the itch.io game
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then echo "::error::The ITCH_API_KEY secret is missing"; exit 1; fi
+          if [ -z "$ITCH_TARGET" ]; then
+            games=$(curl -fsS "https://itch.io/api/1/$BUTLER_API_KEY/my-games")
+            # the game's page URL is https://<user>.itch.io/<slug>
+            url=$(echo "$games" | jq -r '[.games[] | select(.title | test("miku ?battle"; "i"))][0].url // empty')
+            if [ -z "$url" ]; then
+              echo "::error::No game titled \"Miku Battle\" on this itch.io account. Set the ITCH_TARGET variable (user/game)."
+              echo "$games" | jq -r '.games[] | "  \(.title)  \(.url)"'
+              exit 1
+            fi
+            ITCH_TARGET=$(echo "$url" | sed -E 's#^https?://([^.]+)\.itch\.io/([^/?]+).*#\1/\2#')
+          fi
+          echo "Publishing to $ITCH_TARGET"
+          echo "ITCH_TARGET=$ITCH_TARGET" >> "$GITHUB_ENV"
+
+      - name: Install butler
+        run: |
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d "$HOME/butler"
+          chmod +x "$HOME/butler/butler"
+          echo "$HOME/butler" >> "$GITHUB_PATH"
+
+      - name: Push game/ to the html channel
+        run: |
+          butler -V
+          butler push game "$ITCH_TARGET:html" --userversion "$(date -u +%Y.%m.%d)-$(git rev-parse --short HEAD)"
