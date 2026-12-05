@@ -319,6 +319,9 @@
   }
 
   function show(id) {
+    // PvP: leaving the result screen hangs up on a finished match (no rematch then); leaving the Arena stops watching the lobby
+    if (id !== 'screen-result' && MB.Net.lingering()) MB.Net.leave();
+    if (id !== 'screen-arena') MB.Net.unwatchLobby();
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
     const s = document.getElementById(id);
     if (s) gsap.fromTo(s.children, { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, stagger: 0.04, ease: 'power2.out' });
@@ -898,6 +901,7 @@
     $('#result-packs').textContent = `🎁 Open Packs (${packCount()})`;
     $('#result-missions').classList.toggle('hidden', !MB.Missions.claimable(save));
     lessonResume = cfg.lesson || null;
+    $('#result-rematch').classList.add('hidden');
     $('#result-again').onclick = () => { MB.audio.sfx('click'); lessonResume = null; cfg.lesson ? cfg.lesson() : cfg.arena ? arena('deathpick') : cfg.story != null ? MB.StoryMap.next() : startBattle({ ...cfg, foe: cfg.foe }); };
     $('#result-again').textContent = cfg.lesson ? '▶ Continue' : cfg.arena ? '🏟 Arena' : cfg.story != null ? (MB.StoryMap.hasAfter() ? '▶ Continue' : '🗺 Story Map') : 'Rematch';
   }
@@ -1556,6 +1560,7 @@
     `<div class="ar-reward" style="--pc:${MB.PACKS[t].color}"><img src="${MB.packArt(t)}" alt=""><small style="color:${MB.PACKS[t].color}">${MB.PACKS[t].name}</small></div>`).join('')}</div>`;
   function renderArena() {
     if (arenaMode === 'pvp') return renderPvp();
+    MB.Net.unwatchLobby();
     const A = MB.ARENA, a = save.arena, body = $('#arena-body');
     body.innerHTML = '';
     body.className = a ? 'stage-' + a.stage : 'stage-none';
@@ -1673,6 +1678,17 @@
     pvpStatus = { text, state };
     if ($('#screen-arena').classList.contains('active') && arenaMode === 'pvp') renderPvp();
   };
+  // who else is in PvP (net.js counts the lobby): an empty queue says so instead of leaving people guessing
+  function pvpOnlineHtml(n) {
+    if (!n) return '<i></i>Checking who\'s online…';
+    const here = n.searching + n.watching;
+    let t = here
+      ? `<i class="on"></i><b>${here}</b> other player${here === 1 ? '' : 's'} in PvP right now${n.searching ? ` · <b>${n.searching}</b> searching` : ''}`
+      : '<i></i>Nobody else is in PvP right now. Start a search and whoever comes next finds you, or play a friend with a room code.';
+    if (n.other) t += `<small>${n.other} more on a different version of the game (or NSFW setting) can't be matched with you. Refreshing the page gets the latest version.</small>`;
+    return t;
+  }
+  MB.Net.onOnline((n) => { const e = document.querySelector('#arena-body .pvp-online'); if (e) e.innerHTML = pvpOnlineHtml(n); });
   // what this player brings: name, picture, leader, the active deck and the levels of its cards
   function pvpHello() {
     const levels = {};
@@ -1706,6 +1722,7 @@
           ${MB.Net.local() ? '<p class="pvp-local">🧪 Test mode: no PvP server is set up, so matches only happen between tabs of this browser.</p>' : ''}
         </div>
         <div class="pvp-play">
+          <div class="pvp-online">${pvpOnlineHtml(MB.Net.online())}</div>
           <div class="pvp-status ${pvpStatus.state}">${pvpStatus.text}</div>
           <div class="pvp-btns"></div>
         </div>
@@ -1733,6 +1750,7 @@
       cancel.onclick = () => { MB.audio.sfx('click'); MB.Net.leave(); };
       return;
     }
+    MB.Net.watchLobby();
     const quickBtn = btns.appendChild(el('button', 'btn primary pvp-quick', '🔎 Quick match'));
     btns.appendChild(el('div', 'pvp-or', '<span>or play a friend</span>'));
     const friend = btns.appendChild(el('div', 'pvp-friend'));
@@ -1814,6 +1832,17 @@
     $('#result-missions').classList.toggle('hidden', !MB.Missions.claimable(save));
     $('#result-again').onclick = () => { MB.audio.sfx('click'); arena('pvp'); };
     $('#result-again').textContent = '⚔ PvP';
+    // the same two decks again, in the same room, once both ask (not after someone left or the games fell out of step)
+    const again = why !== 'left' && why !== 'desync';
+    $('#result-rematch').classList.toggle('hidden', !again);
+    $('#result-rematch').onclick = () => { MB.audio.sfx('click'); MB.Net.rematch(); };
+  }
+  // where the rematch stands (net.js): { me, them, gone, name } — me / them: who has asked
+  function pvpRematch({ me, them, gone, name }) {
+    const btn = $('#result-rematch');
+    btn.disabled = gone || me;
+    btn.classList.toggle('hot', them && !me && !gone);
+    btn.innerHTML = gone ? `🚪 ${name} left` : me ? `⏳ Waiting for ${name}…` : them ? `🔁 Rematch <small>${name} wants one!</small>` : '🔁 Rematch';
   }
 
   // ---------------------------------------------------------------- daily missions & Glitter
@@ -2184,7 +2213,7 @@
     window.addEventListener('pointerdown', () => { MB.audio.unlock(); MB.audio.retry(); });
   }
 
-  MB.UI = { startPvp, pvpEnd, pvpCancel, cardEl, lockCard, shardOverlay, shardsOf, preview, title, start, battleOver, bind, save, show, isUnlocked, maxCopies, costumesOf, setCostume,
+  MB.UI = { startPvp, pvpEnd, pvpCancel, pvpRematch, cardEl, lockCard, shardOverlay, shardsOf, preview, title, start, battleOver, bind, save, show, isUnlocked, maxCopies, costumesOf, setCostume,
     leaderSelect, storyIntro: intro, lesson, setBg, bgByName, persist, hideBattle,
     craft, makeShiny, levelUp, myDef, levelBadge, renderCollection: () => { if ($('#screen-deck').classList.contains('active')) renderDeck(); if ($('#screen-shop').classList.contains('active')) renderShop(); },
     refreshProfileBits,

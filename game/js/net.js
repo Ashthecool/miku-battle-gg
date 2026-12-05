@@ -27,8 +27,8 @@ window.MB = window.MB || {};
   // Online: a WebSocket to our relay (server/pvp, a Cloudflare Worker with one Durable Object per channel).
   // A dropped connection comes back by itself; meanwhile messages wait in a queue and members() is empty, so the
   // match sees the other player as away (and asks for missed moves once both are back).
-  function wsChannel(name) {
-    const url = MB.PVP_URL.replace(/\/$/, '') + '/ch/' + encodeURIComponent(name) + '?id=' + me;
+  function wsChannel(name, id) {
+    const url = MB.PVP_URL.replace(/\/$/, '') + '/ch/' + encodeURIComponent(name) + '?id=' + id;
     const handlers = {}, queue = [];
     let ws = null, meta = null, members = [], onSync = null, closed = false, tries = 0, ping = null;
     const sync = () => onSync && onSync();
@@ -70,10 +70,10 @@ window.MB = window.MB || {};
   }
 
   // the same between the tabs of one browser; presence is a heartbeat every 1.5 s
-  async function localChannel(name) {
+  async function localChannel(name, id) {
     const bc = new BroadcastChannel('mb-' + name), handlers = {}, seen = new Map();
     let onSync = null, meta = null;
-    const post = (x) => bc.postMessage({ from: me, ...x });
+    const post = (x) => bc.postMessage({ from: id, ...x });
     bc.onmessage = ({ data }) => {
       if (data.p) {
         const fresh = !seen.has(data.from);
@@ -92,13 +92,47 @@ window.MB = window.MB || {};
       send: (e, d) => post({ e, d }),
       on: (e, fn) => { handlers[e] = fn; },
       track: (m) => { meta = m; post({ p: m }); if (onSync) onSync(); },
-      members: () => [...(meta ? [{ ...meta, id: me }] : []), ...[...seen].map(([id, v]) => ({ ...v.meta, id }))],
+      members: () => [...(meta ? [{ ...meta, id }] : []), ...[...seen].map(([id, v]) => ({ ...v.meta, id }))],
       onSync: (fn) => { onSync = fn; },
       close: () => { clearInterval(timer); post({ left: true }); bc.close(); },
     };
   }
 
-  const open = (name) => (local() ? localChannel(name) : wsChannel(name));
+  // id: who we are in the channel (the relay keeps one socket per id: a second one replaces the first)
+  const open = (name, id = me) => (local() ? localChannel(name, id) : wsChannel(name, id));
+
+  // ---------------------------------------------------------------- who's in the lobby
+  // Searchers track { build, t } in the lobby. Players who only have the PvP screen open track { build: 'w:' + build }
+  // ("watching"): a build no searcher has, so even an older client never tries to pair with them.
+  // online(fn) hears the counts: { searching, watching, other } (other: on another version or NSFW setting), not counting us.
+  let onOnline = null, lastOnline = null, watcher = null, watching = false;
+  function count(L) {
+    const mine = build(), n = { searching: 0, watching: 0, other: 0 };
+    for (const x of L.members()) {
+      if (x.id === me || x.id === me + 'w') continue;
+      if (x.build === mine) n.searching++;
+      else if (x.build === 'w:' + mine) n.watching++;
+      else if (x.build) n.other++;
+    }
+    lastOnline = n;
+    if (onOnline) onOnline(n);
+    return n;
+  }
+  // the PvP screen is open and not searching: keep an eye on the lobby (one socket; the relay hibernates while idle)
+  async function watchLobby() {
+    if (watching || s) return;
+    watching = true;
+    let L;
+    try { L = await open('lobby', me + 'w'); } catch (e) { watching = false; return; }
+    if (!watching || s) return L.close(); // stopped, or a search began, while connecting
+    watcher = L;
+    L.onSync(() => count(L));
+    L.track({ build: 'w:' + build(), t: Date.now() });
+  }
+  function unwatchLobby() {
+    watching = false;
+    if (watcher) { watcher.close(); watcher = null; }
+  }
 
   // ---------------------------------------------------------------- the match
   // s: the match in progress (null when idle). status(text, state) tells the Arena screen what's going on.
@@ -122,8 +156,10 @@ window.MB = window.MB || {};
   // hello: { name, avatar, leader, deck, levels } of this player. status: see say().
   function begin(hello, status) {
     leave();
+    unwatchLobby();
     s = { hello: { ...hello, v: PROTOCOL, build: build(), id: me }, status, lobby: null, room: null, peer: null, host: false,
-      seed: null, started: false, b: null, sent: [], got: 0, pending: new Map(), pumping: false, over: false, timers: [] };
+      seed: null, started: false, b: null, sent: [], got: 0, pending: new Map(), pumping: false, over: false, timers: [],
+      round: 0, want: { me: false, them: false }, gone: false, linger: null };
     return s;
   }
   const every = (m, fn, ms) => { const t = setInterval(fn, ms); m.timers.push(t); return t; };
@@ -163,12 +199,20 @@ window.MB = window.MB || {};
       inviting = list[i + 1].id; inviteUntil = Date.now() + 4000;
       L.send('invite', { to: inviting, from: me });
     };
-    L.onSync(pair);
+    L.onSync(() => { pair(); count(L); });
     every(m, pair, 2000);
     const t0 = Date.now();
-    every(m, () => { if (!m.room) say(`Searching for an opponent… ${Math.floor((Date.now() - t0) / 1000)}s`, 'search'); }, 1000);
+    every(m, () => { if (!m.room) say(searching(Math.floor((Date.now() - t0) / 1000)), 'search'); }, 1000);
     await L.track({ build: build(), t: joined });
-    say('Searching for an opponent…', 'search');
+    say(searching(0), 'search');
+  }
+  // the search line: how long, who else is searching, and a hint when the only others are on another version
+  function searching(secs) {
+    const n = lastOnline || { searching: 0, watching: 0, other: 0 };
+    let text = `Searching for an opponent… ${secs}s`;
+    if (n.searching) text += ` <small class="pvp-n">· ${n.searching} other${n.searching === 1 ? '' : 's'} searching</small>`;
+    if (n.other && !n.searching && secs >= 5) text += `<small class="pvp-hint">${n.other} player${n.other === 1 ? ' is' : 's are'} on a different version of the game (or NSFW setting), so you can't be matched. Refreshing the page gets the latest version.</small>`;
+    return text;
   }
 
   // a friend room: the one who makes it hosts, the code is the room's name
@@ -204,17 +248,33 @@ window.MB = window.MB || {};
     m.room = R;
     R.on('hello', (d) => {
       if (!d || d.id === me) return;
-      if (m.peer) { if (d.id === m.peer.id && m.host && m.seed != null) R.send('start', { seed: m.seed }); return; }
+      if (m.peer) { if (d.id === m.peer.id && m.host && m.seed != null) R.send('start', { seed: m.seed, round: m.round }); return; }
       const bad = checkHello(d);
       if (bad) return fail(m, bad);
       m.peer = { ...d, name: cleanName(d.name), levels: cleanLevels(d.levels) };
       R.send('hello', m.hello); // they may have said hello before we were listening
-      if (m.host) { m.seed = Math.random() * 4294967296 >>> 0; R.send('start', { seed: m.seed }); go(m); }
+      if (m.host) { m.seed = Math.random() * 4294967296 >>> 0; R.send('start', { seed: m.seed, round: m.round }); go(m); }
     });
-    R.on('start', (d) => { if (!m.host && m.peer && m.seed == null && d.seed >= 0) { m.seed = d.seed >>> 0; go(m); } });
-    R.on('move', (d) => got(m, d));
-    R.on('need', (d) => resend(m, d.n | 0));
-    R.on('bye', (d) => { if (m.started && !m.over) end(m, true, d && d.why === 'forfeit' ? 'forfeit' : 'left'); else if (!m.started) fail(m, 'The other player left.'); });
+    // every game in the room (a rematch is the next round) tags its messages, so a late one from the last game is ignored
+    // (moves and needs carry r, start carries round; untagged ones come from a client without rematches: round 0)
+    const now = (d) => !!d && (Number.isInteger(d.r) ? d.r : Number.isInteger(d.round) ? d.round : 0) === m.round;
+    R.on('start', (d) => { if (!m.host && m.peer && m.seed == null && d && d.seed >= 0 && now(d)) { m.seed = d.seed >>> 0; go(m); } });
+    R.on('move', (d) => { if (now(d)) got(m, d); });
+    R.on('need', (d) => { if (now(d)) resend(m, d.n | 0); });
+    R.on('bye', (d) => {
+      // 'done': they left the result screen. Our battle (maybe still playing its last hit) ends by itself: every move is in.
+      if (d && d.why === 'done') { m.gone = true; return rematchNews(m); }
+      if (m.started && !m.over) end(m, true, d && d.why === 'forfeit' ? 'forfeit' : 'left');
+      else if (!m.started) fail(m, 'The other player left.');
+      else { m.gone = true; rematchNews(m); } // they left the result screen: no rematch
+    });
+    // a rematch request can arrive while our battle is still playing out its last hit
+    R.on('rematch', (d) => {
+      if (!now(d) || !m.started || !(m.over || (m.b && m.b.over))) return;
+      m.want.them = true;
+      rematchNews(m);
+      agree(m);
+    });
     R.onSync(() => watch(m));
     R.track({ t: Date.now() });
     R.send('hello', m.hello);
@@ -239,7 +299,7 @@ window.MB = window.MB || {};
       if (mv.t === 'end') mv.h = b.digest(); // the state the turn ends in: the other side checks it matches theirs
       const n = m.sent.length;
       m.sent.push(mv);
-      m.room.send('move', { n, m: mv });
+      m.room.send('move', { n, m: mv, r: m.round });
     };
     clock(m);
     pump(m);
@@ -248,10 +308,10 @@ window.MB = window.MB || {};
   function got(m, d) {
     if (!d || !Number.isInteger(d.n) || d.n < m.got || m.pending.has(d.n) || !d.m || typeof d.m.t !== 'string') return;
     m.pending.set(d.n, d.m);
-    if (d.n > m.got && !m.pending.has(m.got)) m.room.send('need', { n: m.got }); // one went missing
+    if (d.n > m.got && !m.pending.has(m.got)) m.room.send('need', { n: m.got, r: m.round }); // one went missing
     pump(m);
   }
-  const resend = (m, from) => m.sent.slice(from).forEach((mv, k) => m.room.send('move', { n: from + k, m: mv }));
+  const resend = (m, from) => m.sent.slice(from).forEach((mv, k) => m.room.send('move', { n: from + k, m: mv, r: m.round }));
 
   async function pump(m) {
     if (m.pumping || !m.b) return;
@@ -295,7 +355,7 @@ window.MB = window.MB || {};
     if (!m.peer || !m.started || m.over) return;
     const here = m.room.members().some((x) => x.id === m.peer.id);
     if (!here && !m.away) m.away = Date.now();
-    else if (here && m.away) { m.away = null; m.room.send('need', { n: m.got }); }
+    else if (here && m.away) { m.away = null; m.room.send('need', { n: m.got, r: m.round }); }
   }
 
   // ---------------------------------------------------------------- the end
@@ -316,19 +376,48 @@ window.MB = window.MB || {};
     if (s.room) s.room.send('bye', { why: 'forfeit' });
   }
 
-  // the match is over (the result screen is up): hang up after the last messages went out
+  // the match is over (the result screen is up): the room stays open a while for a rematch, then hangs up.
+  // Leaving the result screen hangs up sooner (ui.js calls leave(); the other player hears 'bye' and can't rematch).
+  const LINGER = 90 * 1000;
   function done() {
     const m = s;
     if (!m) return;
     m.over = true;
-    setTimeout(() => { if (s === m) leave(); }, 3000);
+    clearTimeout(m.linger);
+    m.linger = setTimeout(() => { if (s === m && m.over) leave(); }, LINGER);
+    rematchNews(m);
   }
 
-  // stop searching / leave the room (quietly: a started match still going says bye)
+  // ---------------------------------------------------------------- rematch
+  // Both players ask (in either order); the second ask starts the next round in the same room with the same decks:
+  // the host deals a new seed, exactly like the first game.
+  function rematch() {
+    const m = s;
+    if (!m || !m.over || !m.started || !m.room || !m.peer || m.gone || m.want.me) return;
+    m.want.me = true;
+    m.room.send('rematch', { r: m.round });
+    rematchNews(m);
+    agree(m);
+  }
+  function agree(m) {
+    if (s !== m || !m.over || !m.want.me || !m.want.them) return;
+    clearTimeout(m.linger);
+    clearInterval(m.clock);
+    Object.assign(m, { round: m.round + 1, seed: null, started: false, b: null, sent: [], got: 0, pending: new Map(),
+      pumping: false, over: false, away: null, want: { me: false, them: false } });
+    if (m.host) { m.seed = Math.random() * 4294967296 >>> 0; m.room.send('start', { seed: m.seed, round: m.round }); go(m); }
+  }
+  // tells the result screen where the rematch stands
+  function rematchNews(m) {
+    if (s === m && m.peer && MB.UI.pvpRematch) MB.UI.pvpRematch({ me: m.want.me, them: m.want.them, gone: !!m.gone, name: m.peer.name });
+  }
+
+  // stop searching / leave the room (quietly: a started match still going says bye; so does one sitting on the result screen)
   function leave(keepStatus) {
     const m = s;
     if (!m) return;
-    if (m.room && m.started && !m.over) m.room.send('bye', { why: 'left' });
+    if (m.room && m.started) m.room.send('bye', { why: m.over ? 'done' : 'left' });
+    clearTimeout(m.linger);
     m.timers.forEach(clearInterval);
     if (m.lobby) m.lobby.close();
     if (m.room) { const R = m.room; setTimeout(() => R.close(), 300); }
@@ -337,11 +426,16 @@ window.MB = window.MB || {};
     if (!keepStatus && m.status) m.status('', 'idle');
   }
 
-  window.addEventListener('pagehide', () => { if (s && s.room && s.started && !s.over) s.room.send('bye', { why: 'left' }); });
+  window.addEventListener('pagehide', () => { if (s && s.room && s.started) s.room.send('bye', { why: s.over ? 'done' : 'left' }); });
 
   MB.Net = {
-    quick, host, join, attach, forfeit, done, leave, build,
+    quick, host, join, attach, forfeit, done, leave, build, rematch, watchLobby, unwatchLobby,
     busy: () => !!s, local, peer: () => s && s.peer,
+    // a finished match whose room is still open (the result screen, waiting for a possible rematch)
+    lingering: () => !!(s && s.started && s.over),
+    // fn({ searching, watching, other }) whenever the lobby changes; online() is the last count (null: not known yet)
+    onOnline: (fn) => { onOnline = fn; },
+    online: () => lastOnline,
     // the Arena shows PvP once there's a server to play through (or for testing: ?pvp=local, developer mode)
     available: () => !!MB.PVP_URL || /[?&]pvp=local\b/.test(location.search) || document.body.classList.contains('dev'),
   };

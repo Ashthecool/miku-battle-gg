@@ -2488,6 +2488,16 @@ body.dev .dev-only { display: flex !important; }
 .pvp-local { margin: 14px 0 0; font-size: 15px; color: #9fe6ff; }
 .pvp-play { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 16px; }
 .pvp-status { min-height: 30px; font: 700 20px 'Segoe UI'; text-align: center; }
+.pvp-status .pvp-n { font-size: 16px; opacity: .75; }
+.pvp-status .pvp-hint, .pvp-online small { display: block; max-width: 560px; margin: 6px auto 0; font: 600 14px 'Segoe UI'; color: #ffd27a; opacity: .9; }
+.pvp-online { font: 600 15px 'Segoe UI'; text-align: center; opacity: .9; }
+.pvp-online b { color: #ffe680; }
+.pvp-online i { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: #8a8a9a; vertical-align: 0; }
+.pvp-online i.on { background: #5dff8f; box-shadow: 0 0 8px #5dff8f; animation: pvpblink 1.6s ease-in-out infinite; }
+@keyframes pvpblink { 50% { opacity: .45; } }
+#result-rematch small { font-size: 13px; opacity: .9; margin-left: 4px; }
+#result-rematch.hot { animation: pvprematch .9s ease-in-out infinite alternate; }
+@keyframes pvprematch { to { box-shadow: 0 0 0 3px #ffe680, 0 0 22px #ffe680; } }
 .pvp-status.error { color: #ff8a9a; }
 .pvp-status.search::before { content: ''; display: inline-block; width: 16px; height: 16px; margin-right: 10px; border-radius: 50%; border: 3px solid #ff6fae;
   border-top-color: transparent; vertical-align: -2px; animation: pvpspin .8s linear infinite; }

@@ -85,6 +85,8 @@ unavailable, the tool can still choose among that character's already-imported e
 
 **Arena → Casual PvP** pits your active deck and leader, at your card levels, against another player's. Both browsers run the same battle from one shared seed (the engine's randomness is seeded, `game/js/engine.js`) and send each other only their moves. Each player's battle has the sides swapped so both see themselves at the bottom. Every end of turn carries a digest of the battle state, so a desync ends the match instead of letting the two games drift apart. `node tools/check_game.js` replays every AI battle that way, move for move.
 
+Players are only matched on exactly the same cards and rules (`MB.Net.build()`), so every copy of the game must be the same version: the website and the itch.io upload are published together (see Deploying). The PvP screen shows who else is in the lobby (searching, or just looking) and says when someone can't be matched because they're on another version or NSFW setting. After a match, both players can press **Rematch** to play again in the same room; leaving the result screen hangs up.
+
 Matches go through our relay at `wss://pvp.miku-battle.org` (`MB.PVP_URL` in `game/js/config.js`): a Cloudflare Worker in `server/pvp/` with one Durable Object per channel (the lobby, each match room, each friend code). It only forwards messages and tracks who is in a channel; it knows nothing about the game. Deploy it with `cd server/pvp && npm install && npx wrangler login && npx wrangler deploy` (wrangler creates the `pvp` DNS record). Test it with `npx wrangler dev` and `node test.js`. With `MB.PVP_URL` empty the Arena hides PvP, except in developer mode or with `?pvp=local` in the address, where matches run between tabs of one browser.
 
 ## NSFW mode
@@ -99,7 +101,9 @@ New games receive a random Common starter deck with 20 cards. The starting selec
 
 ## Deploying
 
-Every push to `main` publishes `game/` to GitHub Pages via `.github/workflows/pages.yml`.
+Every push to `main` publishes `game/` to GitHub Pages via `.github/workflows/pages.yml`, and, when `game/` changed, to itch.io via `.github/workflows/itch.yml` (butler, `html` channel; needs the `ITCH_API_KEY` secret; the game is found by its title "Miku Battle", or set the `ITCH_TARGET` repository variable to `user/game`). Keeping the two in step keeps itch players in the same PvP pool as the website's.
+
+The store cover is `tools/cover/cover-vs.html`; `tools/cover/render.ps1` renders it to `output/`.
 
 ## Credits
 
