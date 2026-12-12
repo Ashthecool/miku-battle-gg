@@ -250,10 +250,15 @@ const bones = {};
 // Meshy's rig (bones neck and Head, and the headfront marker).
 const LOOKUP = Q.has('lookup') ? list('lookup') : null;
 const LOOK_SHARE = [['neck', 0.45], ['Head', 0.55]];
-// --hands=knees: whatever the clip does with the arms, each hand rests on its knee (two-bone CCD: forearm, then upper
-// arm, turned until the hand reaches a spot just above the knee). Meshy's rig has no finger bones, so the fingers keep
-// their modelled spread: on a knee that reads as a grip.
+// --hands=knees: whatever the clip does with the arms, they rest on the thighs the way people sit: the upper arm hangs,
+// the elbow bends out and back, the forearm lies along the top of the thigh and the hand lies flat on it, fingers draped
+// over the knee. The wrist goes as near the knee as the arm reaches (an upright back rests it mid-thigh, a lean puts it on
+// the knee). Two-bone IK with the elbow toward a pole, then the hand turned flat, its twist shared with the forearm.
+// Meshy's rig has no finger bones, so the fingers keep their modelled spread: draped on a knee that reads as a hold.
+// --kneeAt=0.55 (how far along the thigh the wrist wants to be), --kneeUp=0.1 (above the thigh bone), --drape=16 (degrees
+// the fingers tip down over the knee).
 const HANDS = Q.get('hands');
+const REST = { at: num('kneeAt', 0.55), up: num('kneeUp', 0.1), drape: num('drape', 16) };
 function turnToward(b, from, to) {
   const p = b.getWorldPosition(new THREE.Vector3());
   const q = new THREE.Quaternion().setFromUnitVectors(from.clone().sub(p).normalize(), to.clone().sub(p).normalize());
@@ -261,16 +266,71 @@ function turnToward(b, from, to) {
   b.quaternion.premultiply(pw.clone().invert().multiply(q).multiply(pw));
   model.updateMatrixWorld(true);
 }
-// spot: (side, knee spot) => where that hand goes (default: the knee spot)
+const wp = (b) => b.getWorldPosition(new THREE.Vector3());
+// a rotation whose x axis is fd and y axis pn
+const frameQuat = (fd, pn) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)));
+// in the bind pose: each hand's finger direction (from the forearm) and palm (down), kept as an offset from its world turn
+function bindHands() {
+  model.updateMatrixWorld(true);
+  for (const s of ['Left', 'Right']) {
+    const hand = bones[s + 'Hand'], fore = bones[s + 'ForeArm'];
+    if (!hand || !fore) continue;
+    const fd = wp(hand).sub(wp(fore)).normalize(), pn = new THREE.Vector3(0, -1, 0);
+    pn.addScaledVector(fd, -pn.dot(fd)).normalize();
+    hand.userData.k = frameQuat(fd, pn).invert().multiply(hand.getWorldQuaternion(new THREE.Quaternion()));
+  }
+}
+// spot: (side) => [x, y, z] the hand reaches for instead and how much it still rests (1 resting, 0 at the spot)
 function handsOnKnees(spot) {
+  const hl = bones.LeftUpLeg, hr = bones.RightUpLeg;
+  if (!hl || !hr) return;
   for (const s of ['Left', 'Right']) {
     const hand = bones[s + 'Hand'], fore = bones[s + 'ForeArm'], arm = bones[s + 'Arm'], hip = bones[s + 'UpLeg'], knee = bones[s + 'Leg'];
     if (!hand || !fore || !arm || !hip || !knee) continue;
     model.updateMatrixWorld(true);
-    const K = knee.getWorldPosition(new THREE.Vector3()), Hp = hip.getWorldPosition(new THREE.Vector3());
-    let target = Hp.lerp(K, num('kneeAt', 0.82)).add(new THREE.Vector3(0, num('kneeUp', 0.09), 0));
-    if (spot) target = spot(s, target);
-    for (let it = 0; it < 12; it++) for (const b of [fore, arm]) turnToward(b, hand.getWorldPosition(new THREE.Vector3()), target);
+    const S = wp(arm), Hp = wp(hip), K = wp(knee), a = S.distanceTo(wp(fore)), b = wp(fore).distanceTo(wp(hand));
+    const thigh = K.clone().sub(Hp), tl = thigh.length(); thigh.normalize();
+    const up = new THREE.Vector3(0, 1, 0).addScaledVector(thigh, -thigh.y).normalize();
+    const out = wp(hip === hl ? hl : hr).sub(wp(hip === hl ? hr : hl)); out.addScaledVector(thigh, -out.dot(thigh)).addScaledVector(up, -out.dot(up)).normalize();
+    const fwd = new THREE.Vector3(thigh.x, 0, thigh.z).normalize();
+    // the rest spot: on top of the thigh, as near the knee as the arm reaches
+    let W;
+    for (let f = REST.at; ; f -= 0.03) {
+      W = Hp.clone().addScaledVector(thigh, tl * f).addScaledVector(up, REST.up).addScaledVector(out, 0.012);
+      if (W.distanceTo(S) < (a + b) * 0.96 || f <= 0.3) break;
+    }
+    let [to, w] = spot ? spot(s) : [null, 1];
+    if (!to) w = 1;
+    const target = w < 1 ? new THREE.Vector3(...to).lerp(W, w) : W;
+    // the elbow's side: out and back while resting, down and out while reaching
+    const pdir = fwd.clone().multiplyScalar(-0.8).addScaledVector(out, 0.7).multiplyScalar(w)
+      .add(new THREE.Vector3(0, -1, 0).addScaledVector(out, 0.5).multiplyScalar(1 - w));
+    const u = target.clone().sub(S), d = Math.min(u.length(), (a + b) * 0.999); u.normalize();
+    const v = pdir.clone().addScaledVector(u, -pdir.dot(u)).normalize();
+    const ca = THREE.MathUtils.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+    const E = S.clone().addScaledVector(u, a * ca).addScaledVector(v, a * Math.sqrt(1 - ca * ca));
+    turnToward(arm, wp(fore), E);
+    turnToward(fore, wp(hand), target);
+    if (!hand.userData.k || w < 0.01) continue;
+    // the hand flat on the thigh, fingers tipped down over the knee
+    const D = THREE.MathUtils.degToRad(REST.drape);
+    const fd = thigh.clone().multiplyScalar(Math.cos(D)).addScaledVector(up, -Math.sin(D)).normalize();
+    const pn = up.clone().negate(); pn.addScaledVector(fd, -pn.dot(fd)).normalize();
+    const goal = frameQuat(fd, pn).multiply(hand.userData.k);
+    // half the wrist's twist goes into the forearm (about its own line, so the hand stays put), so the wrist doesn't wring
+    const ax = wp(hand).sub(wp(fore)).normalize();
+    const dq = goal.clone().multiply(hand.getWorldQuaternion(new THREE.Quaternion()).invert());
+    if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w);
+    const p = dq.x * ax.x + dq.y * ax.y + dq.z * ax.z, tw = new THREE.Quaternion(ax.x * p, ax.y * p, ax.z * p, dq.w);
+    if (tw.lengthSq() > 1e-8) {
+      tw.normalize();
+      const half = new THREE.Quaternion().slerp(tw, 0.5 * w), pw = fore.parent.getWorldQuaternion(new THREE.Quaternion());
+      fore.quaternion.premultiply(pw.clone().invert().multiply(half).multiply(pw));
+      model.updateMatrixWorld(true);
+    }
+    const local = hand.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(goal);
+    hand.quaternion.slerp(local, w);
+    model.updateMatrixWorld(true);
   }
 }
 function lookAtCamera(k) {
@@ -339,6 +399,7 @@ async function load() {
   if ((ROOM && Q.get('seat') !== '0') || Q.get('seat') === '1') addSeat(root);
   // each frame starts from the rest pose: the clip doesn't animate every bone, and the turns added on top must not pile up
   for (const b of Object.values(bones)) b.userData.rest = b.quaternion.clone();
+  bindHands();
   if (ROOM) await buildRoom();
   if (KEYS) {
     const K = await (await fetch('/keys.json')).json();
@@ -663,9 +724,7 @@ window.frame = (i) => {
     model.updateMatrixWorld(true);
     const sp = at('spine', TF, null);
     for (const n of ['Spine02', 'Spine01', 'Spine']) rot(bones[n], sp, 1 / 3);
-    const reach = (s, knee) => { const p = s === 'Left' ? 'l' : 'r', to = at(p + 'At', TF, null), w = at(p + 'K', TF, 1);
-      return to ? new THREE.Vector3(...to).lerp(knee, w) : knee; };
-    handsOnKnees(reach);
+    handsOnKnees((s) => { const p = s === 'Left' ? 'l' : 'r'; return [at(p + 'At', TF, null), at(p + 'K', TF, 1)]; });
     lookAtCamera(at('look', TF, 0));
     const hd = at('head', TF, null);
     rot(bones.neck, hd, 0.4); rot(bones.Head, hd, 0.6);
