@@ -378,7 +378,7 @@
       <div class="card-body${dense}">
         ${kws ? `<div class="kws${iconsOnly ? ' icons' : ''}">${kws}</div>` : ''}
         <div class="card-text">${def.text || ''}</div>
-        ${def.type === 'unit' && def.attack.name ? `<div class="card-attack">✦ ${def.attack.name}</div>` : ''}
+        ${def.type === 'unit' && def.attack.name ? `<div class="card-attack"><span>${def.attack.name}</span></div>` : ''}
       </div>
       ${def.type === 'unit' ? `<div class="stat atk">${def.atk}</div><div class="stat hp">${def.hp}</div>` : '<div class="spell-tag">ITEM</div>'}
       ${def.rarity !== 'token' ? `<div class="r-gem" title="${rar.name}"></div>` : ''}

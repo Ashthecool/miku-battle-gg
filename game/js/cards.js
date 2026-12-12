@@ -3268,7 +3268,7 @@
     else own = `<div class="cm-own">✔ In your collection · ${inDeck}/${MB.UI.maxCopies(def.id)} in deck</div>`;
     const abil = [kw ? `<div class="cm-kws">${kw}</div>` : '', def.text ? `<div class="cm-text">${def.text}</div>` : '',
       def.rival ? `<div class="cm-text">⚔ Rival of <b>${defOf(def.rival).name}</b>: they deal each other double damage.</div>` : '',
-      def.type === 'unit' && def.attack.name ? `<div class="cm-attack" style="--c:${def.attack.color}">✦ ${def.attack.name}</div>` : ''].join('');
+      def.type === 'unit' && def.attack.name ? `<div class="cm-attack card-attack" style="--c:${def.attack.color}"><span>${def.attack.name}</span></div>` : ''].join('');
     // a fixed head (who it is) and foot (your copy of it); everything between scrolls
     return `
       <div class="cm-head">
@@ -3279,7 +3279,7 @@
         ${bio ? `<p class="cm-bio">${bio}</p>` : ''}
       </div>
       <div class="cm-scroll">
-        ${abil ? section('✦ Ability', abil) : ''}
+        ${abil ? section('Ability', abil, 'ability') : ''}
         ${bondsHtml(def)}
         ${combosHtml(def)}
         ${upgradesHtml(def)}
@@ -3337,7 +3337,7 @@
       return `<div class="cm-bond" title="${b.name} with ${name}: ${b.relation}">${face(other, b.costumes ? b.costumes[b.pair.indexOf(other)] : undefined)}
         <div><b>${name}</b> <i title="${t.name}">${t.hearts}</i><em>${b.name}</em><small>${b.relation}</small></div></div>`;
     });
-    return rows.length ? section(`♥ Relationships <span>${rows.length}</span>`, `<div class="cm-grid">${rows.join('')}</div>`, 'bonds') : '';
+    return rows.length ? section(`Relationships <span>${rows.length}</span>`, `<div class="cm-grid">${rows.join('')}</div>`, 'bonds') : '';
   }
   // item combos this character or item is part of, with a picture of the partner (the items, or the character)
   function combosHtml(def) {
@@ -3348,7 +3348,7 @@
       const with_ = def.combo ? '' : def.type === 'spell' ? MB.charById(c.char).name : c.items.map((id) => defOf(id).name).join(' or ');
       return `<div class="cm-combo">${pics}<div><b>${c.name}</b>${with_ ? `<small>with ${with_}</small>` : ''}<p>${c.text}</p></div></div>`;
     });
-    return rows.length ? section(rows.length > 1 ? '🔗 Item combos' : '🔗 Item combo', rows.join(''), 'combos') : '';
+    return rows.length ? section(rows.length > 1 ? 'Item combos' : 'Item combo', rows.join(''), 'combos') : '';
   }
   // the outfits a card with upgrades changes into on the board, in order (the one it wears now is marked)
   function upgradesHtml(def) {
@@ -3357,14 +3357,14 @@
     const now = def.outfit ? ups.indexOf(def.outfit) : -1;
     const rows = ups.map((u, i) => `<div class="cm-upgrade${i === now ? ' now' : i < now ? ' past' : ''}">${face(def.id, u.costume)}
       <div><b>${i + 1}. ${u.name}</b> <span class="cm-cost">${u.cost}</span><p>${u.text}</p></div></div>`);
-    return section('👗 Outfit upgrades <span>pay on the board, once a turn</span>', rows.join(''), 'upgrades');
+    return section('Outfit upgrades <span>pay on the board, once a turn</span>', rows.join(''), 'upgrades');
   }
   function wardrobeHtml(def) {
     const list = def.type === 'unit' ? MB.UI.costumesOf(def.id) : [];
     if (!list.length) return '';
     const cur = MB.UI.save.costumes[def.id] || '';
     const btn = (id, name) => `<button data-costume="${id}" class="${id === cur ? 'on' : ''}" title="${name}">${face(def.id, id || null)}<span>${name}</span></button>`;
-    return section('👗 Wardrobe', `<div class="cm-wardrobe">${btn('', MB.charById(def.id).outfit)}${list.map((o) => btn(o.id, o.name)).join('')}</div>`);
+    return section('Wardrobe', `<div class="cm-wardrobe">${btn('', MB.charById(def.id).outfit)}${list.map((o) => btn(o.id, o.name)).join('')}</div>`);
   }
 
   // ---------------------------------------------------------------- new card / picture reveal

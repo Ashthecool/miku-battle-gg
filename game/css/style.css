@@ -302,7 +302,14 @@ mb-attack-art.attack-art { display: inline-block; width: 1.15em; height: 1.15em;
 .kws.icons { font-size: 14px; letter-spacing: 3px; line-height: 1.1; }
 .card-body.dense { font-size: 9.5px; line-height: 1.2; gap: 1px; }
 .card-body.dense-2 { font-size: 8.8px; line-height: 1.18; gap: 1px; }
-.card-attack { color: var(--c); font-weight: 800; font-style: italic; filter: brightness(1.3); }
+/* the attack's name between two thin blades that end in a diamond, in the attack's colour */
+.card-attack { display: flex; align-items: center; justify-content: center; gap: .35em; font-weight: 900; font-style: italic; letter-spacing: .02em;
+  color: color-mix(in srgb, var(--c) 55%, #fff); text-shadow: 0 0 .5em color-mix(in srgb, var(--c) 70%, transparent), 0 1px 1px #000; }
+.card-attack span { min-width: 0; }
+.card-attack::before, .card-attack::after { content: ''; flex: 0 1 1.8em; min-width: .9em; height: .55em;
+  background: linear-gradient(90deg, transparent, var(--c) 60%, #fff);
+  clip-path: polygon(0 44%, 66% 44%, 80% 0, 100% 50%, 80% 100%, 66% 56%, 0 56%); }
+.card-attack::after { transform: scaleX(-1); }
 .stat { position: absolute; bottom: -8px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; font: 900 20px 'Segoe UI'; border: 2px solid #fff; text-shadow: 0 1px 2px #000; }
 .stat.atk { left: -8px; background: linear-gradient(#ffb23f, #d45f00); clip-path: polygon(50% 0, 100% 30%, 100% 70%, 50% 100%, 0 70%, 0 30%); border: none; }
 .stat.hp { right: -8px; background: linear-gradient(#ff5d73, #b1002a); border-radius: 50%; }
@@ -1211,13 +1218,19 @@ body:has(#screen-title.active) #title-shade { opacity: 1; }
 .cm-foot:empty { display: none; }
 .cm-sec { display: flex; flex-direction: column; gap: 6px; }
 .cm-sec h4 { margin: 0; font: 800 12px 'Segoe UI'; letter-spacing: 2px; text-transform: uppercase; color: #ffffffb0; display: flex; align-items: baseline; gap: 8px; }
+.cm-sec { --sc: var(--rc); }
+.cm-sec.bonds { --sc: #ff7ab8; } .cm-sec.combos { --sc: #ffc93c; } .cm-sec.upgrades { --sc: #ff8ac8; }
+.cm-sec h4::before { content: ''; width: 8px; height: 8px; flex: none; align-self: center; transform: rotate(45deg); border-radius: 1px;
+  background: linear-gradient(135deg, #fff, var(--sc)); box-shadow: 0 0 6px var(--sc); }
+.cm-sec h4::after { content: ''; flex: 1; align-self: center; height: 1px; background: linear-gradient(90deg, color-mix(in srgb, var(--sc) 50%, transparent), transparent); }
 .cm-sec h4 span { font-weight: 600; letter-spacing: 0; text-transform: none; opacity: .7; }
 .cm-sec.bonds h4 span { opacity: 1; color: #ff9fcf; }
 .cm-kws { display: flex; flex-direction: column; gap: 5px; }
 .cm-kw { font-size: 14px; background: #ffffff10; padding: 6px 10px; border-radius: 8px; }
 .cm-kw b { color: #ffe680; margin-right: 4px; }
 .cm-text { font-size: 15px; line-height: 1.4; background: #ffffff10; padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--rc); }
-.cm-attack { font: italic 800 16px 'Segoe UI'; color: var(--c); filter: brightness(1.3); }
+.cm-attack { font: italic 900 17px 'Segoe UI'; justify-content: flex-start; }
+.cm-attack::before, .cm-attack::after { flex-basis: 2.6em; }
 .cm-own { font-size: 14px; color: #9dff9d; }
 .cm-own.lockedtxt { color: #ffd0a0; line-height: 1.45; }
 /* a character's face, cut from its idle sprite */
