@@ -19,6 +19,9 @@
 //   --eyes                    two small white dots for eyes, pinned to the head (Anon); --eyeH, --eyeGap, --eyeSize tune them
 //   --room=<room.json>        a set around the figure: Meshy props and walls, floor and a window, drawn in chalk on
 //                             night-dark paper (with --dark); see buildRoom() in render.html for the file's fields
+//   --keys=<keys.json>        a keyframed performance (camera, pose, hands, eyes, mood...; see at() in render.html);
+//                             --t0=<seconds> starts this render that far into it, so clips cut from one timeline join up;
+//                             --branch=<name> takes the keys of that branch (one per answer to a choice)
 //   --probe=<frame>           only print where the figure's joints are at that frame (to place the set)
 //   --alpha             see-through background (WebM VP9 with alpha) instead of paper
 //   --clips                   only print the GLB's animation clips
@@ -38,9 +41,10 @@ function serve() {
     const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     const roomDir = opts.room && path.dirname(path.resolve(opts.room));
     const file = rel === '/model.glb' ? path.resolve(model)
+      : rel === '/keys.json' && opts.keys ? path.resolve(opts.keys)
       : rel.startsWith('/room/') && roomDir ? path.join(roomDir, rel === '/room/room.json' ? path.basename(opts.room) : rel.slice(6))
       : path.join(HERE, rel === '/' ? 'render.html' : rel);
-    if (rel !== '/model.glb' && !file.startsWith(roomDir || HERE) && !file.startsWith(HERE)) { res.writeHead(403); return res.end(); }
+    if (rel !== '/model.glb' && rel !== '/keys.json' && !file.startsWith(roomDir || HERE) && !file.startsWith(HERE)) { res.writeHead(403); return res.end(); }
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
@@ -53,6 +57,7 @@ function serve() {
   const server = await serve();
   const q = new URLSearchParams(Object.fromEntries(Object.entries(opts).filter(([k]) => !['clips', 'probe'].includes(k))));
   if (opts.room) q.set('room', '1');
+  if (opts.keys) q.set('keys', '1');
   const url = `http://127.0.0.1:${server.address().port}/render.html?${q}`;
   const { chromium } = playwright();
   // a real GPU when there is one: SwiftShader is slow but works the same

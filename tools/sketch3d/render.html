@@ -22,6 +22,9 @@ const ALPHA = Q.get('alpha') === '1';
 // camera path: azimuth (degrees, 0 = in front), distance and height go from the first value to the second over the shot
 const AZ = list('az', [0, 0]), DIST = list('dist', [3.2, 3.2]), CAMH = list('camh', [1.2, 1.2]), LOOK = num('look', 1.0);
 const CLIP = Q.get('clip'), CLIP_AT = num('clipAt', 0), CLIP_SPEED = num('clipSpeed', 1);
+// --keys=<json>: a keyframed performance on one timeline (render.js serves it as /keys.json); --t0 is where on that
+// timeline this render starts, so a scene can be cut into clips that join frame to frame. See keyed() below.
+const KEYS = Q.get('keys') === '1', T0 = num('t0', 0);
 
 const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);
@@ -54,11 +57,13 @@ blackMat.side = THREE.DoubleSide;
 // where the set is in front) so the post shader knows which style each pixel gets.
 const ROOM = Q.get('room') === '1', FIG_LAYER = 3;
 const idRT = rt();
+// and the set's own colours, lit (with --room): the calm look, before the mood darkens it into chalk
+const colRT = rt();
 const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, depthFunc: THREE.LessEqualDepth });
 
 const post = new THREE.ShaderMaterial({
   uniforms: {
-    tN: { value: nrmRT.texture }, tD: { value: nrmRT.depthTexture }, tL: { value: litRT.texture }, tE: { value: eyeRT.texture }, tI: { value: idRT.texture }, room: { value: ROOM ? 1 : 0 },
+    tN: { value: nrmRT.texture }, tD: { value: nrmRT.depthTexture }, tL: { value: litRT.texture }, tE: { value: eyeRT.texture }, tI: { value: idRT.texture }, room: { value: ROOM ? 1 : 0 }, tC: { value: colRT.texture }, mood: { value: 0 }, colGain: { value: num('colGain', 1) },
     eyes: { value: EYES ? 1 : 0 }, eyeK: { value: 1 },
     face: { value: 0 }, faceR: { value: 0 }, faceC: { value: new THREE.Vector2() },
     res: { value: new THREE.Vector2(W, H) }, seed: { value: 0 }, near: { value: camera.near }, far: { value: camera.far },
@@ -69,7 +74,7 @@ const post = new THREE.ShaderMaterial({
   fragmentShader: /* glsl */`
     precision highp float;
     varying vec2 vUv;
-    uniform sampler2D tN, tD, tL, tE, tI; uniform vec2 res; uniform float room, seed, near, far, alphaOut, lineW, wobble, hatch, dark, eyes, eyeK, face, faceR; uniform vec2 faceC;
+    uniform sampler2D tN, tD, tL, tE, tI, tC; uniform vec2 res; uniform float room, mood, colGain, seed, near, far, alphaOut, lineW, wobble, hatch, dark, eyes, eyeK, face, faceR; uniform vec2 faceC;
     float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
       return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
@@ -151,6 +156,20 @@ const post = new THREE.ShaderMaterial({
           float star = step(0.9975, h21(floor(px / 3.))) * (0.6 + 0.4 * noise(px + seed));
           col = mix(sky + star, vec3(0.6, 0.6, 0.7), ink * 0.7 * grain);
         }
+        // mood 0: the set in its own colours, pencil lines and a little hatching in the shadows; the darker the mood,
+        // the more of the chalk-on-night drawing above shows through
+        if (mood < 0.999) {
+          vec3 calm;
+          if (hit) {
+            vec3 c = pow(max(texture2D(tC, u1).rgb, 0.), vec3(0.4545)) * colGain;
+            c *= (0.94 + 0.06 * noise(px * 0.35)) * (1. - strokes(hp, 0.85, 5., seed) * smoothstep(0.45, 0.12, lum) * 0.3 * hatch);
+            calm = mix(c, c * 0.3 + vec3(0.02, 0.02, 0.04), clamp(ink, 0., 1.) * 0.85 * grain);
+          } else {
+            float star = step(0.9975, h21(floor(px / 3.))) * (0.6 + 0.4 * noise(px + seed));
+            calm = mix(mix(vec3(0.22, 0.26, 0.45), vec3(0.11, 0.13, 0.27), vUv.y) + star, vec3(0.08, 0.08, 0.13), ink * 0.8 * grain);
+          }
+          col = mix(calm, col, mood);
+        }
         // the figure's pale rim, where the set meets it
         float rim = 0.;
         for (int i = 0; i < 8; i++) {
@@ -191,7 +210,7 @@ const quadScene = new THREE.Scene();
 quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), post));
 const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-let mixer = null, action = null, model = null;
+let mixer = null, action = null, model = null, samplers = [];
 const bones = {};
 // --lookup=from,to (seconds): over that span the head turns to look into the camera, on top of the clip. The turn is
 // shared by the neck and the head (not the spine: straightening the back would lift the arms with it); it needs
@@ -209,13 +228,15 @@ function turnToward(b, from, to) {
   b.quaternion.premultiply(pw.clone().invert().multiply(q).multiply(pw));
   model.updateMatrixWorld(true);
 }
-function handsOnKnees() {
+// spot: (side, knee spot) => where that hand goes (default: the knee spot)
+function handsOnKnees(spot) {
   for (const s of ['Left', 'Right']) {
     const hand = bones[s + 'Hand'], fore = bones[s + 'ForeArm'], arm = bones[s + 'Arm'], hip = bones[s + 'UpLeg'], knee = bones[s + 'Leg'];
     if (!hand || !fore || !arm || !hip || !knee) continue;
     model.updateMatrixWorld(true);
     const K = knee.getWorldPosition(new THREE.Vector3()), Hp = hip.getWorldPosition(new THREE.Vector3());
-    const target = Hp.lerp(K, num('kneeAt', 0.82)).add(new THREE.Vector3(0, num('kneeUp', 0.09), 0));
+    let target = Hp.lerp(K, num('kneeAt', 0.82)).add(new THREE.Vector3(0, num('kneeUp', 0.09), 0));
+    if (spot) target = spot(s, target);
     for (let it = 0; it < 12; it++) for (const b of [fore, arm]) turnToward(b, hand.getWorldPosition(new THREE.Vector3()), target);
   }
 }
@@ -237,6 +258,36 @@ function lookAtCamera(k) {
   }
 }
 const ease = (k) => k * k * (3 - 2 * k);
+// Keys: { "keys": [{ "t": seconds, ...fields, branch? }] }. A field set at a key gets there from the key before it
+// (any field's) and holds until it is set again, eased; clip, cam, mood and lamp drift instead from their own key before
+// (clip time linearly). A key with a branch is only used with --branch=<that>. Fields: clip (time in the GLB's clip), cam [azimuth, distance, height, look-at
+// height], look (0..1 head turned to the camera), spine and head [pitch, yaw, roll] degrees about the world axes on top
+// of the clip (pitch + leans forward, yaw + turns to his left, roll + tilts toward his right shoulder), lK/rK (0..1 hand on
+// its knee) with lAt/rAt [x, y, z] the spot that hand reaches for otherwise, eyes (their glow), mood (0 the set in its
+// colours, 1 all chalk and night), lamp (the room lamp, x its strength), glow (the room's glow light).
+const TR = {}, DRIFT = new Set(['clip', 'cam', 'mood', 'lamp']);
+const mixv = (a, b, k) => (Array.isArray(a) ? a.map((v, i) => v + (b[i] - v) * k) : a + (b - a) * k);
+// a track is a list of [from, to, a, b]: the value goes from a to b between those times and holds after
+function at(name, T, def) {
+  const tr = TR[name];
+  if (!tr) return def;
+  let v = tr[0][2];
+  for (const [t0, t1, a, b] of tr) {
+    if (T >= t1) { v = b; continue; }
+    if (T > t0) { const k = (T - t0) / (t1 - t0); v = mixv(a, b, name === 'clip' ? k : ease(k)); }
+    break;
+  }
+  return v;
+}
+// turns bone b by [pitch, yaw, roll] degrees (times share) about the world axes, around its own joint
+function rot(b, pyr, share) {
+  if (!b || !pyr) return;
+  const D = Math.PI / 180 * share;
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pyr[0] * D, pyr[1] * D, pyr[2] * D, 'YXZ'));
+  const pw = b.parent.getWorldQuaternion(new THREE.Quaternion());
+  b.quaternion.premultiply(pw.clone().invert().multiply(q).multiply(pw));
+  model.updateMatrixWorld(true);
+}
 const lerp = (a, b, k) => a + (b - a) * k;
 
 async function load() {
@@ -249,15 +300,38 @@ async function load() {
   root.position.set(-(box.min.x + size.x / 2) * k, -box.min.y * k, -(box.min.z + size.z / 2) * k);
   scene.add(root);
   model = root;
-  root.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.layers.enable(FIG_LAYER); } if (o.isBone) bones[o.name] = o; });
+  root.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.layers.enable(FIG_LAYER); if (ROOM) o.material = new THREE.MeshLambertMaterial({ color: 0x050508 }); } if (o.isBone) bones[o.name] = o; });
   if (EYES) addEyes(root);
+  // each frame starts from the rest pose: the clip doesn't animate every bone, and the turns added on top must not pile up
+  for (const b of Object.values(bones)) b.userData.rest = b.quaternion.clone();
   if (ROOM) await buildRoom();
+  if (KEYS) {
+    const K = await (await fetch('/keys.json')).json();
+    // keys of another branch (an answer the player didn't pick) are left out; --branch picks one
+    const keys = K.keys.filter((k) => !k.branch || k.branch === Q.get('branch')).sort((a, b) => a.t - b.t);
+    const last = {};
+    keys.forEach((key, j) => {
+      for (const [name, val] of Object.entries(key)) {
+        if (name === 't' || name === 'branch') continue;
+        // a change starts at the key before (any field's), or for a drifting field at its own key before
+        const from = DRIFT.has(name) ? (last[name] ? last[name][0] : key.t) : j ? keys[j - 1].t : key.t;
+        (TR[name] = TR[name] || []).push([from, key.t, last[name] ? last[name][1] : val, val]);
+        last[name] = [key.t, val];
+      }
+    });
+  }
   const clips = gltf.animations || [];
   if (clips.length) {
     const clip = (CLIP && (clips.find((c) => c.name === CLIP) || clips[+CLIP])) || clips[0];
     mixer = new THREE.AnimationMixer(root);
     action = mixer.clipAction(clip);
     action.play();
+    // for --keys the clip is sampled by hand: the mixer skips writing a value that hasn't changed since its last write,
+    // so a held pose would keep the turns added on top of it the frame before
+    samplers = clip.tracks.map((tr) => {
+      const p = THREE.PropertyBinding.parseTrackName(tr.name);
+      return { node: root.getObjectByName(p.nodeName), prop: p.propertyName, interp: tr.createInterpolant() };
+    }).filter((x) => x.node && ['quaternion', 'position', 'scale'].includes(x.prop));
     window.clipInfo = { name: clip.name, duration: clip.duration, all: clips.map((c) => `${c.name} (${c.duration.toFixed(2)}s)`) };
   } else window.clipInfo = { name: null, all: [] };
 }
@@ -265,14 +339,22 @@ async function load() {
 // The set (--room): room.json next to the props. Every prop is a GLB scaled to a height (h) or a depth (len), turned
 // (rot, degrees) and stood on the floor at [x, z]. The walls, floor planks, skirting, window and picture frames are
 // boxes built here: every seam is a line for the pencil.
+let lamp = null, glow = null;
 async function buildRoom() {
   const R = await (await fetch('/room/room.json')).json();
-  const set = new THREE.Group(), mat = new THREE.MeshBasicMaterial();
-  const box = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); set.add(m); return m; };
+  // colours: R.colors names them for the built parts; a prop has a colour and "paint" rules, each a colour for the
+  // part of the prop inside x/y/z ranges (0..1 across its box), the last match winning
+  const C = Object.assign({ wall: '#5d6392', floor: '#6f4c3a', trim: '#dcd8e8', window: '#e2e0ea', frame: '#3f2c24', picture: '#8b70a0', rug: '#7c3d52' }, R.colors);
+  const mats = new Map(), mat = (c) => { if (!mats.has(c)) mats.set(c, new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide })); return mats.get(c); };
+  const set = new THREE.Group();
+  let paintAs = C.wall;
+  const box = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(paintAs)); m.position.set(x, y, z); set.add(m); return m; };
   const B = R.box, T = 0.08;
   // floor planks along z, a hair apart
+  paintAs = C.floor;
   for (let x = B.left; x < B.right; x += 0.2) box(0.196, 0.02, B.front - B.back, x + 0.1, -0.01, (B.front + B.back) / 2);
   // back wall, with a hole for the window
+  paintAs = C.wall;
   const Wn = R.window, wx0 = Wn.x - Wn.w / 2, wx1 = Wn.x + Wn.w / 2, wy1 = Wn.y + Wn.h;
   const back = (x0, x1, y0, y1) => box(x1 - x0, y1 - y0, T, (x0 + x1) / 2, (y0 + y1) / 2, B.back - T / 2);
   back(B.left, wx0, 0, B.height); back(wx1, B.right, 0, B.height); back(wx0, wx1, 0, Wn.y); back(wx0, wx1, wy1, B.height);
@@ -280,10 +362,12 @@ async function buildRoom() {
   box(T, B.height, B.front - B.back, B.left - T / 2, B.height / 2, (B.front + B.back) / 2);
   box(T, B.height, B.front - B.back, B.right + T / 2, B.height / 2, (B.front + B.back) / 2);
   // skirting boards
+  paintAs = C.trim;
   box(B.right - B.left, 0.1, 0.02, (B.left + B.right) / 2, 0.05, B.back + 0.01);
   box(0.02, 0.1, B.front - B.back, B.left + 0.01, 0.05, (B.front + B.back) / 2);
   box(0.02, 0.1, B.front - B.back, B.right - 0.01, 0.05, (B.front + B.back) / 2);
   // the window: frame, a cross of glazing bars and a sill
+  paintAs = C.window;
   const f = 0.06, zf = B.back - T / 2;
   box(Wn.w, f, 0.14, Wn.x, Wn.y + f / 2, zf); box(Wn.w, f, 0.14, Wn.x, wy1 - f / 2, zf);
   box(f, Wn.h, 0.14, wx0 + f / 2, Wn.y + Wn.h / 2, zf); box(f, Wn.h, 0.14, wx1 - f / 2, Wn.y + Wn.h / 2, zf);
@@ -291,9 +375,10 @@ async function buildRoom() {
   box(Wn.w + 0.16, 0.04, 0.22, Wn.x, Wn.y - 0.02, B.back + 0.06);
   // picture frames on the back wall: a frame and a recessed picture
   for (const p of R.frames || []) {
-    box(p.w, p.h, 0.03, p.x, p.y, B.back + 0.015);
-    box(p.w - 0.08, p.h - 0.08, 0.01, p.x, p.y, B.back + 0.032);
+    paintAs = C.frame; box(p.w, p.h, 0.03, p.x, p.y, B.back + 0.015);
+    paintAs = C.picture; box(p.w - 0.08, p.h - 0.08, 0.01, p.x, p.y, B.back + 0.032);
   }
+  paintAs = C.rug;
   if (R.rug) box(R.rug.w, 0.012, R.rug.d, R.rug.x, 0.006, R.rug.z);
   scene.add(set);
   const loader = new GLTFLoader();
@@ -306,10 +391,28 @@ async function buildRoom() {
     const c = bb.getCenter(new THREE.Vector3());
     g.position.set(p.at[0] - c.x, (p.y || 0) - bb.min.y, p.at[1] - c.z);
     scene.add(g);
+    g.updateMatrixWorld(true);
+    bb = new THREE.Box3().setFromObject(g);
+    const sz2 = bb.getSize(new THREE.Vector3()), v = new THREE.Vector3(), base = new THREE.Color(p.color || '#7a5236');
+    const inR = (r, val) => !r || (val >= r[0] && val <= r[1]);
+    g.traverse((o) => {
+      if (!o.isMesh) return;
+      const pos = o.geometry.attributes.position, col = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).sub(bb.min).divide(sz2);
+        let c = base;
+        for (const r of p.paint || []) if (inR(r.x, v.x) && inR(r.y, v.y) && inR(r.z, v.z)) c = r.cc || (r.cc = new THREE.Color(r.c));
+        col.set([c.r, c.g, c.b], i * 3);
+      }
+      o.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      o.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    });
   }
   // moonlight: a soft light from outside the window, onto the floor, the bed and the tops of things
   if (R.moon) { const m = new THREE.DirectionalLight(0xffffff, R.moon[3] ?? 0.8); m.position.set(R.moon[0], R.moon[1], R.moon[2]); scene.add(m); }
-  if (R.lamp) { const l = new THREE.PointLight(0xffffff, R.lamp[3] ?? 3, 4, 1.5); l.position.set(R.lamp[0], R.lamp[1], R.lamp[2]); scene.add(l); }
+  if (R.lamp) { lamp = new THREE.PointLight(0xffe2b0, R.lamp[3] ?? 3, 4, 1.5); lamp.position.set(R.lamp[0], R.lamp[1], R.lamp[2]); lamp.userData.base = lamp.intensity; scene.add(lamp); }
+  // a light that can come on inside the room on cue (the "glow" key), e.g. from an opening wardrobe
+  if (R.glow) { glow = new THREE.PointLight(0xffffff, 0, 3.5, 1.2); glow.position.set(R.glow[0], R.glow[1], R.glow[2]); scene.add(glow); }
 }
 // where the figure's joints are at a frame (for placing the set around a pose)
 window.probe = (i) => {
@@ -364,22 +467,51 @@ function placeFace() {
 
 window.frame = (i) => {
   const t = i / FPS, k = ease(Math.min(1, t / DUR));
-  if (mixer) mixer.setTime(CLIP_AT + t * CLIP_SPEED);
-  if (HANDS === 'knees') handsOnKnees();
-  const az = THREE.MathUtils.degToRad(lerp(AZ[0], AZ[1], k)), d = lerp(DIST[0], DIST[1], k);
-  camera.position.set(Math.sin(az) * d, lerp(CAMH[0], CAMH[1], k), Math.cos(az) * d);
-  camera.lookAt(0, LOOK, 0);
+  let az;
+  if (KEYS) {
+    const T = T0 + t;
+    for (const b of Object.values(bones)) b.quaternion.copy(b.userData.rest);
+    const ct = at('clip', T, 0);
+    for (const x of samplers) x.node[x.prop].fromArray(x.interp.evaluate(ct));
+    model.updateMatrixWorld(true);
+    const c = at('cam', T, [0, 3.2, 1.2, LOOK]);
+    az = THREE.MathUtils.degToRad(c[0]);
+    camera.position.set(Math.sin(az) * c[1], c[2], Math.cos(az) * c[1]);
+    camera.lookAt(0, c[3] ?? LOOK, 0);
+    camera.updateMatrixWorld();
+    const sp = at('spine', T, null);
+    for (const n of ['Spine02', 'Spine01', 'Spine']) rot(bones[n], sp, 1 / 3);
+    const reach = (s, knee) => { const p = s === 'Left' ? 'l' : 'r', to = at(p + 'At', T, null), w = at(p + 'K', T, 1);
+      return to ? new THREE.Vector3(...to).lerp(knee, w) : knee; };
+    handsOnKnees(reach);
+    lookAtCamera(at('look', T, 0));
+    const hd = at('head', T, null);
+    rot(bones.neck, hd, 0.4); rot(bones.Head, hd, 0.6);
+    post.uniforms.eyeK.value = at('eyes', T, 1);
+    const mood = at('mood', T, 0);
+    post.uniforms.mood.value = mood;
+    post.uniforms.wobble.value = num('wobble', 2.2) * (1 + 0.9 * mood);
+    if (lamp) lamp.intensity = lamp.userData.base * at('lamp', T, 1);
+    if (glow) glow.intensity = at('glow', T, 0);
+  } else {
+    if (mixer) mixer.setTime(CLIP_AT + t * CLIP_SPEED);
+    if (HANDS === 'knees') handsOnKnees();
+    az = THREE.MathUtils.degToRad(lerp(AZ[0], AZ[1], k));
+    const d = lerp(DIST[0], DIST[1], k);
+    camera.position.set(Math.sin(az) * d, lerp(CAMH[0], CAMH[1], k), Math.cos(az) * d);
+    camera.lookAt(0, LOOK, 0);
+  }
   // the light stays up and to the left of the camera, so the shading reads the same from every side
   const la = az - 0.75;
   key.position.set(Math.sin(la) * 4, 4.5, Math.cos(la) * 4);
-  if (LOOKUP) {
+  if (LOOKUP && !KEYS) {
     const lk = ease(Math.min(1, Math.max(0, (t - LOOKUP[0]) / (LOOKUP[1] - LOOKUP[0]))));
     lookAtCamera(lk);
     // the eyes smoulder while the head is down, ignite as it comes up, flare once when they meet yours, then settle
     const flare = Math.sin(Math.PI * Math.min(1, Math.max(0, (t - LOOKUP[1] + 0.15) / 0.7)));
     post.uniforms.eyeK.value = 0.3 + 0.7 * lk + 0.45 * flare;
   }
-  post.uniforms.seed.value = Math.floor(t * BOIL) * 1.618 % 97;
+  post.uniforms.seed.value = Math.floor((T0 + t) * BOIL) * 1.618 % 97;
   scene.overrideMaterial = nrmMat; renderer.setRenderTarget(nrmRT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
   scene.overrideMaterial = litMat; renderer.setRenderTarget(litRT); renderer.clear(); renderer.render(scene, camera);
   if (EYES) {
@@ -391,6 +523,7 @@ window.frame = (i) => {
     renderer.autoClear = true; camera.layers.set(0);
   }
   if (ROOM) {
+    scene.overrideMaterial = null; renderer.setRenderTarget(colRT); renderer.clear(); renderer.render(scene, camera);
     // the figure mask: everything black first (for the depth), then the figure white on top where it is in front
     scene.overrideMaterial = blackMat; renderer.setRenderTarget(idRT); renderer.clear(); renderer.render(scene, camera);
     scene.overrideMaterial = whiteMat; camera.layers.set(FIG_LAYER); renderer.autoClear = false;
