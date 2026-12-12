@@ -17,6 +17,9 @@
 //   --line=1.4 --wobble=2.2   line width and how far the lines wander (pixels); --hatch=1 (0 turns the hatching off)
 //   --dark                    charcoal: the figure drawn black, with chalk strokes where the light falls (Anon)
 //   --eyes                    two small white dots for eyes, pinned to the head (Anon); --eyeH, --eyeGap, --eyeSize tune them
+//   --room=<room.json>        a set around the figure: Meshy props and walls, floor and a window, drawn in chalk on
+//                             night-dark paper (with --dark); see buildRoom() in render.html for the file's fields
+//   --probe=<frame>           only print where the figure's joints are at that frame (to place the set)
 //   --alpha             see-through background (WebM VP9 with alpha) instead of paper
 //   --clips                   only print the GLB's animation clips
 const fs = require('fs'), path = require('path'), http = require('http');
@@ -28,13 +31,16 @@ const [model, out] = argv.filter((a) => !a.startsWith('--'));
 if (!model || !out) { console.error('usage: node tools/sketch3d/render.js <model.glb> <out dir> [--options]'); process.exit(1); }
 const opts = Object.fromEntries(argv.filter((a) => a.startsWith('--')).map((a) => { const [k, v] = a.slice(2).split('='); return [k, v ?? '1']; }));
 const HERE = __dirname;
-const MIME = { '.html': 'text/html', '.js': 'application/javascript', '.glb': 'model/gltf-binary' };
+const MIME = { '.html': 'text/html', '.js': 'application/javascript', '.glb': 'model/gltf-binary', '.json': 'application/json' };
 
 function serve() {
   const server = http.createServer((req, res) => {
     const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-    const file = rel === '/model.glb' ? path.resolve(model) : path.join(HERE, rel === '/' ? 'render.html' : rel);
-    if (rel !== '/model.glb' && !file.startsWith(HERE)) { res.writeHead(403); return res.end(); }
+    const roomDir = opts.room && path.dirname(path.resolve(opts.room));
+    const file = rel === '/model.glb' ? path.resolve(model)
+      : rel.startsWith('/room/') && roomDir ? path.join(roomDir, rel === '/room/room.json' ? path.basename(opts.room) : rel.slice(6))
+      : path.join(HERE, rel === '/' ? 'render.html' : rel);
+    if (rel !== '/model.glb' && !file.startsWith(roomDir || HERE) && !file.startsWith(HERE)) { res.writeHead(403); return res.end(); }
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
@@ -45,7 +51,8 @@ function serve() {
 (async () => {
   if (!fs.existsSync(path.join(HERE, 'node_modules', 'three'))) throw new Error('three.js missing: run `npm install` in tools/sketch3d');
   const server = await serve();
-  const q = new URLSearchParams(Object.fromEntries(Object.entries(opts).filter(([k]) => k !== 'clips')));
+  const q = new URLSearchParams(Object.fromEntries(Object.entries(opts).filter(([k]) => !['clips', 'probe'].includes(k))));
+  if (opts.room) q.set('room', '1');
   const url = `http://127.0.0.1:${server.address().port}/render.html?${q}`;
   const { chromium } = playwright();
   // a real GPU when there is one: SwiftShader is slow but works the same
@@ -59,6 +66,7 @@ function serve() {
     const info = await page.waitForFunction(() => window.ready, null, { timeout: 60000 }).then(() => page.evaluate(() => window.ready));
     console.log('clips:', info.all.length ? info.all.join(', ') : '(none)', info.name ? `-> using "${info.name}"` : '');
     if (opts.clips) return;
+    if (opts.probe) { console.log(JSON.stringify(await page.evaluate((k) => window.probe(k), +opts.probe))); return; }
     fs.mkdirSync(path.join(out, 'frames'), { recursive: true });
     for (const f of fs.readdirSync(path.join(out, 'frames'))) fs.unlinkSync(path.join(out, 'frames', f));
     const n = Math.round(+(opts.dur || 4) * +(opts.fps || 24));
@@ -70,7 +78,7 @@ function serve() {
     console.log(`\rframes: ${n}            `);
     if (errors.length) console.log('page errors:\n  ' + errors.join('\n  '));
   } finally { await browser.close(); server.close(); }
-  if (opts.clips) return;
+  if (opts.clips || opts.probe) return;
   const fps = String(opts.fps || 24), frames = path.join(out, 'frames', 'f%04d.png');
   const ff = (args) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' });
   if (opts.alpha) {
