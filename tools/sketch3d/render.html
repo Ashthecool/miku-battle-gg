@@ -25,6 +25,9 @@ const CLIP = Q.get('clip'), CLIP_AT = num('clipAt', 0), CLIP_SPEED = num('clipSp
 // --keys=<json>: a keyframed performance on one timeline (render.js serves it as /keys.json); --t0 is where on that
 // timeline this render starts, so a scene can be cut into clips that join frame to frame. See keyed() below.
 const KEYS = Q.get('keys') === '1', T0 = num('t0', 0);
+// --steps=8: the figure moves at that many poses a second (held between, like stop motion) while the camera, light and
+// room stay smooth: an unnatural, jerky feel. The poses fall on the whole timeline's beat, so cut clips still join.
+const STEPS = num('steps', 0);
 
 const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);
@@ -227,8 +230,10 @@ const post = new THREE.ShaderMaterial({
         near = clamp(near / 12., 0., 1.); wide = clamp(wide / 14., 0., 1.);
         float glow = clamp(near * 0.9 + wide * 0.35, 0., 1.) * eyeK;
         col = mix(col, vec3(0.93, 0.95, 1.), glow);
-        col = mix(col, vec3(1.), clamp(dot * (0.4 + eyeK), 0., 1.));
-        a = max(a, max(dot, glow));
+        // below eyeK 0.25 the dots themselves fade too, so eyes 0 is no eyes at all
+        float on = clamp(eyeK * 4., 0., 1.);
+        col = mix(col, vec3(1.), clamp(dot * (0.4 + eyeK), 0., 1.) * on);
+        a = max(a, max(dot * on, glow));
       }
       gl_FragColor = vec4(col, a);
     }`,
@@ -641,25 +646,31 @@ window.frame = (i) => {
   const t = i / FPS, k = ease(Math.min(1, t / DUR));
   let az;
   if (KEYS) {
-    const T = T0 + t;
+    const T = T0 + t, TF = STEPS ? Math.floor(T * STEPS + 1e-6) / STEPS : T;
+    const placeCam = (when) => {
+      // --cam=az,dist,h,look overrides the keyed camera (to look at a pose from another side)
+      const c = Q.has('cam') ? list('cam') : at('cam', when, [0, 3.2, 1.2, LOOK]);
+      az = THREE.MathUtils.degToRad(c[0]);
+      camera.position.set(Math.sin(az) * c[1], c[2], Math.cos(az) * c[1]);
+      camera.lookAt(0, c[3] ?? LOOK, 0);
+      camera.updateMatrixWorld();
+    };
+    // the pose is worked out at the held time (with the camera where it was then, for the look), the camera then moves on
+    placeCam(TF);
     for (const b of Object.values(bones)) b.quaternion.copy(b.userData.rest);
-    const ct = at('clip', T, 0);
+    const ct = at('clip', TF, 0);
     for (const x of samplers) x.node[x.prop].fromArray(x.interp.evaluate(ct));
     model.updateMatrixWorld(true);
-    // --cam=az,dist,h,look overrides the keyed camera (to look at a pose from another side)
-    const c = Q.has('cam') ? list('cam') : at('cam', T, [0, 3.2, 1.2, LOOK]);
-    az = THREE.MathUtils.degToRad(c[0]);
-    camera.position.set(Math.sin(az) * c[1], c[2], Math.cos(az) * c[1]);
-    camera.lookAt(0, c[3] ?? LOOK, 0);
-    camera.updateMatrixWorld();
-    const sp = at('spine', T, null);
+    const sp = at('spine', TF, null);
     for (const n of ['Spine02', 'Spine01', 'Spine']) rot(bones[n], sp, 1 / 3);
-    const reach = (s, knee) => { const p = s === 'Left' ? 'l' : 'r', to = at(p + 'At', T, null), w = at(p + 'K', T, 1);
+    const reach = (s, knee) => { const p = s === 'Left' ? 'l' : 'r', to = at(p + 'At', TF, null), w = at(p + 'K', TF, 1);
       return to ? new THREE.Vector3(...to).lerp(knee, w) : knee; };
     handsOnKnees(reach);
-    lookAtCamera(at('look', T, 0));
-    const hd = at('head', T, null);
+    lookAtCamera(at('look', TF, 0));
+    const hd = at('head', TF, null);
     rot(bones.neck, hd, 0.4); rot(bones.Head, hd, 0.6);
+    model.updateMatrixWorld(true);
+    placeCam(T);
     post.uniforms.eyeK.value = at('eyes', T, 1);
     const mood = at('mood', T, 0);
     post.uniforms.mood.value = mood;
@@ -691,7 +702,7 @@ window.frame = (i) => {
   if (EYES) {
     camera.updateMatrixWorld();
     placeFace();
-    placeEyes(KEYS ? lids(T0 + t) : 1);
+    placeEyes(KEYS ? lids(STEPS ? Math.floor((T0 + t) * STEPS + 1e-6) / STEPS : T0 + t) : 1);
     scene.overrideMaterial = blackMat; renderer.setRenderTarget(eyeRT); renderer.clear(); renderer.render(scene, camera);
     scene.overrideMaterial = null; camera.layers.set(EYE_LAYER); renderer.autoClear = false;
     renderer.render(scene, camera);

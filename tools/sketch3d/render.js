@@ -26,6 +26,8 @@
 //                             --cam=az,dist,h,look overrides the keyed camera (to check a pose from another side)
 //   --seat=0                  with --room a rounded seat fills out the figure's hips (Meshy's skinning flattens them when
 //                             it sits); --seat=0 leaves it out, --seat=1 adds it without a room; --seatSize, --seatAt tune it
+//   --steps=8                 with --keys the figure moves at that many poses a second, held between (stop motion), while
+//                             the camera and room stay smooth
 //   --shadows=0               with --room the room's lights cast shadows (the figure's too); 0 turns them off
 //   --probe=<frame>           only print where the figure's joints are at that frame (to place the set)
 //   --alpha             see-through background (WebM VP9 with alpha) instead of paper
