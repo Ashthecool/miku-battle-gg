@@ -80,6 +80,8 @@ Each prop in `room.json` `props`:
   winning).
 - `keep: { x, y, z }` uses only part of the model (ranges 0..1 across its turned box): one panel of a pair of
   curtains, say. `at` is then where that part stands. A negative `stretch` x mirrors it, for the other side.
+- `tilt: [x, z]` degrees turns the model over before `rot`. Meshy often makes soft things standing up: lay a pillow
+  flat with `[90, 0]`, and flatten it further with `stretch` on its thin axis (z before the tilt).
 - `hide: true` leaves it out without deleting it.
 
 Props are placed in order, so list the furniture before what stands on it. Meshy often gives more than it was asked

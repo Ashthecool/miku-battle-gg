@@ -443,7 +443,9 @@ async function buildRoom() {
     if (p.hide) continue;
     const id = p.id || p.glb.replace(/\.glb$/, '');
     const g = (await loader.loadAsync('/room/' + p.glb)).scene;
-    g.rotation.y = THREE.MathUtils.degToRad(p.rot || 0);
+    // tilt: [x, z] degrees, turns the model over before rot (a pillow Meshy made standing up, laid flat: [90, 0])
+    const D = THREE.MathUtils.degToRad, tl = p.tilt || [0, 0];
+    g.rotation.set(D(tl[0]), D(p.rot || 0), D(tl[1]), 'YXZ');
     let bb = new THREE.Box3().setFromObject(g), sz = bb.getSize(new THREE.Vector3());
     const k = p.h ? p.h / sz.y : p.len ? p.len / sz.z : p.w / sz.x, st = p.stretch || [1, 1, 1];
     g.scale.set(k * st[0], k * st[1], k * st[2]);
