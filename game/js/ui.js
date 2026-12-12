@@ -383,6 +383,7 @@
       ${def.type === 'unit' ? `<div class="stat atk">${def.atk}</div><div class="stat hp">${def.hp}</div>` : '<div class="spell-tag">ITEM</div>'}
       ${def.rarity !== 'token' ? `<div class="r-gem" title="${rar.name}"></div>` : ''}
       ${def.level > 1 ? levelBadge(def.level) : ''}`;
+    if (len > 50 && fitObs) fitObs.observe(c.querySelector('.card-body'));
     // a Shiny card (bought with Glitter): holographic sheen and sparkles, wherever the card shows up
     if (!def.fused && save.shiny.includes(def.id)) {
       c.classList.add('shiny');
@@ -390,6 +391,19 @@
     }
     return c;
   }
+
+  // A long card text may still not fit the dense sizes: its font shrinks until it does. That needs layout, so it is
+  // measured when the card first gets a size on screen (the observer fires then), once.
+  const fitObs = typeof ResizeObserver !== 'undefined' && new ResizeObserver((entries) => entries.forEach(({ target: b }) => {
+    if (!b.clientHeight || !b.children.length) return;
+    fitObs.unobserve(b);
+    const first = b.firstElementChild, last = b.lastElementChild;
+    const span = () => last.offsetTop + last.offsetHeight - first.offsetTop;
+    for (let size = parseFloat(getComputedStyle(b).fontSize); span() > b.clientHeight + 1 && size > 6.6;) {
+      size -= 0.3;
+      Object.assign(b.style, { fontSize: size + 'px', lineHeight: 1.12, gap: 0 });
+    }
+  }));
 
   const levelBadge = (lv) => (lv >= MB.LEVELS.max ? `<div class="card-lv max" title="Max level">★ MAX</div>` : `<div class="card-lv" title="Level ${lv}">Lv ${lv}</div>`);
 

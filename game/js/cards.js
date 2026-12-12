@@ -3096,7 +3096,13 @@
     Object.assign(pivot.style, { width: FULL_W + 'px', height: H * CARD_S + 'px' });
     tilt.appendChild(c);
     const fill = () => {
+      const scrolled = info.querySelector('.cm-scroll');
       info.innerHTML = infoHtml(def, r, !MB.UI.isUnlocked(def.id) && locked, stats);
+      // the list fades out at the bottom while there is more of it below
+      const list = info.querySelector('.cm-scroll'), more = () => list.classList.toggle('more', list.scrollTop + list.clientHeight < list.scrollHeight - 4);
+      if (scrolled) list.scrollTop = scrolled.scrollTop;
+      list.addEventListener('scroll', more, { passive: true });
+      requestAnimationFrame(more);
       info.querySelectorAll('[data-costume]').forEach((btn) => btn.addEventListener('click', () => {
         MB.audio.sfx('buff');
         MB.UI.setCostume(def.id, btn.dataset.costume);
@@ -3260,23 +3266,33 @@
         Find the rest in 🎁 card packs (won in battle)${MB.STORY.some((s) => s.foe === def.id) ? ', and a few more by beating them in Story' : ''}.</div>`;
     }
     else own = `<div class="cm-own">✔ In your collection · ${inDeck}/${MB.UI.maxCopies(def.id)} in deck</div>`;
+    const abil = [kw ? `<div class="cm-kws">${kw}</div>` : '', def.text ? `<div class="cm-text">${def.text}</div>` : '',
+      def.rival ? `<div class="cm-text">⚔ Rival of <b>${defOf(def.rival).name}</b>: they deal each other double damage.</div>` : '',
+      def.type === 'unit' && def.attack.name ? `<div class="cm-attack" style="--c:${def.attack.color}">✦ ${def.attack.name}</div>` : ''].join('');
+    // a fixed head (who it is) and foot (your copy of it); everything between scrolls
     return `
-      <div class="cm-rarity"><span class="stars">${starStr(r)}</span> ${r.name.toUpperCase()}</div>
-      <h2>${def.name}</h2>
-      <div class="cm-type">${def.type === 'spell' ? 'Item' : 'Character'} · <span class="cm-cost">${def.cost}</span> gold</div>
-      ${def.type === 'unit' ? `<div class="cm-stats"><span class="a">⚔ ${atk} ATK</span><span class="h">❤ ${hp} HP</span></div>` : ''}
-      ${bio ? `<p class="cm-bio">${bio}</p>` : ''}
-      ${kw ? `<div class="cm-kws">${kw}</div>` : ''}
-      ${def.text ? `<div class="cm-text">${def.text}</div>` : ''}
-      ${def.rival ? `<div class="cm-text">⚔ Rival of <b>${defOf(def.rival).name}</b>: they deal each other double damage.</div>` : ''}
-      ${bondsHtml(def)}
-      ${combosHtml(def)}
-      ${upgradesHtml(def)}
-      ${!locked && !def.fused && !def.combo && !def.outfit ? wardrobeHtml(def) : ''}
-      ${def.type === 'unit' && def.attack.name ? `<div class="cm-attack" style="--c:${def.attack.color}">✦ ${def.attack.name}</div>` : ''}
-      ${own}
-      ${!stats && !def.fused && !def.combo ? glitterHtml(def, locked) : ''}`;
+      <div class="cm-head">
+        <div class="cm-rarity"><span class="stars">${starStr(r)}</span> ${r.name.toUpperCase()}</div>
+        <h2>${def.name}</h2>
+        <div class="cm-type">${def.type === 'spell' ? 'Item' : 'Character'} · <span class="cm-cost">${def.cost}</span> gold
+          ${def.type === 'unit' ? `<span class="cm-stats"><span class="a">⚔ ${atk} ATK</span><span class="h">❤ ${hp} HP</span></span>` : ''}</div>
+        ${bio ? `<p class="cm-bio">${bio}</p>` : ''}
+      </div>
+      <div class="cm-scroll">
+        ${abil ? section('✦ Ability', abil) : ''}
+        ${bondsHtml(def)}
+        ${combosHtml(def)}
+        ${upgradesHtml(def)}
+        ${!locked && !def.fused && !def.combo && !def.outfit ? wardrobeHtml(def) : ''}
+      </div>
+      <div class="cm-foot">
+        ${own}
+        ${!stats && !def.fused && !def.combo ? glitterHtml(def, locked) : ''}
+      </div>`;
   }
+  const section = (title, body, cls = '') => `<section class="cm-sec ${cls}"><h4>${title}</h4>${body}</section>`;
+  // a round head-and-shoulders picture of a character (in an outfit) for the close-up's lists
+  const face = (id, costume) => `<img class="cm-face" src="${MB.spriteUrl(id, 'idle', costume)}" alt="">`;
 
   // what Glitter can do for this card (missions.js): craft its fragments while it's locked; once owned, level it up
   // (levelHtml), then a Shiny finish
@@ -3298,51 +3314,57 @@
     if (!C.levels(def.id) || def.cid) return ''; // not on a card in a battle: it plays at the level it started with
     const lv = C.level(s, def.id), pips = Array.from({ length: L.max }, (_, k) => `<i class="${k < lv ? 'on' : ''}"></i>`).join('');
     if (lv >= L.max) {
-      return `<div class="cm-level max"><div class="cm-lvhead"><b>★ MAX LEVEL</b><span class="cm-pips">${pips}</span></div>
+      // each letter of MAX LEVEL rides a wave of its own (css: .cm-wave)
+      const wave = [...'★ MAX LEVEL'].map((ch, k) => `<i style="--k:${k}">${ch === ' ' ? '&nbsp;' : ch}</i>`).join('');
+      return `<div class="cm-level max"><div class="cm-lvhead"><b class="cm-wave">${wave}</b><span class="cm-pips">${pips}</span></div>
         <div class="cm-lvnext">✦ Special move unlocked <small>(its animation is coming soon)</small></div></div>`;
     }
     const cost = C.upCost(s, def.id), have = MB.UI.shardsOf(def.id), [a, h] = L.gain[def.rarity][lv - 1];
     const plus = [a && `+${a} ATK`, h && `+${h} HP`].filter(Boolean).join(' ');
     const want = Math.min(MB.Missions.nextStep(s, def.id), C.room(s, def.id));
-    return `<div class="cm-level"><div class="cm-lvhead"><b>Lv ${lv}</b><span class="cm-pips">${pips}</span>
-        <span class="cm-lvnext">Lv ${lv + 1}: <b>${plus}</b>${lv + 1 >= L.max ? ' · ✦ special move' : ''}</span></div>
+    return `<div class="cm-level${have >= cost ? ' ready' : ''}"><div class="cm-lvhead"><b class="cm-lvnum">Lv ${lv}</b><span class="cm-pips">${pips}</span>
+        <span class="cm-lvnext">Lv ${lv + 1}: <b class="cm-gain">${plus}</b>${lv + 1 >= L.max ? ' · <b class="cm-special">✦ special move</b>' : ''}</span></div>
       <div class="cm-lvbar"><div class="cm-shardbar"><i style="width:${Math.min(100, (have / cost) * 100)}%"></i></div><span>🧩 ${have}/${cost}</span></div>
       <div class="cm-glitter"><button class="lvup" data-levelup${have >= cost ? '' : ' disabled'}>⬆ Level up</button>
         ${have < cost ? `${bank}${btn(1, '+1 🧩')}${want > 1 ? btn(want, `+${want} 🧩`) : ''}` : ''}</div></div>`;
   }
 
-  // relationships this character can fuse through
+  // relationships this character can fuse through: the partner's face, the bond and what they are to each other
   function bondsHtml(def) {
     if (def.type !== 'unit' || def.fused) return '';
     const rows = MB.bondsOf(def.id).map((b) => {
-      const other = b.pair.find((id) => id !== def.id);
-      return `<div class="cm-bond"><i>${MB.BOND_TIERS[b.tier].hearts}</i><b>${b.name}</b> with ${MB.charById(other).name} · ${b.relation}</div>`;
+      const other = b.pair.find((id) => id !== def.id), t = MB.BOND_TIERS[b.tier], name = MB.charById(other).name;
+      return `<div class="cm-bond" title="${b.name} with ${name}: ${b.relation}">${face(other, b.costumes ? b.costumes[b.pair.indexOf(other)] : undefined)}
+        <div><b>${name}</b> <i title="${t.name}">${t.hearts}</i><em>${b.name}</em><small>${b.relation}</small></div></div>`;
     });
-    return rows.length ? `<div class="cm-bonds">${rows.join('')}</div>` : '';
+    return rows.length ? section(`♥ Relationships <span>${rows.length}</span>`, `<div class="cm-grid">${rows.join('')}</div>`, 'bonds') : '';
   }
-  // item combos this character or item is part of
+  // item combos this character or item is part of, with a picture of the partner (the items, or the character)
   function combosHtml(def) {
     if (def.fused) return '';
     const rows = (def.combo ? [def.combo] : MB.combosOf(def.id)).map((c) => {
-      const with_ = def.type === 'spell' ? MB.charById(c.char).name : c.items.map((id) => defOf(id).name).join(' or ');
-      return `<div class="cm-combo">🔗 <b>${c.name}</b>${def.combo ? '' : ` with ${with_}`}: ${c.text}</div>`;
+      const pics = def.combo ? '' : def.type === 'spell' ? face(c.char)
+        : `<span class="cm-items">${c.items.map((id) => `<img src="${MB.itemIcon(id)}" alt="" title="${defOf(id).name}">`).join('')}</span>`;
+      const with_ = def.combo ? '' : def.type === 'spell' ? MB.charById(c.char).name : c.items.map((id) => defOf(id).name).join(' or ');
+      return `<div class="cm-combo">${pics}<div><b>${c.name}</b>${with_ ? `<small>with ${with_}</small>` : ''}<p>${c.text}</p></div></div>`;
     });
-    return rows.length ? `<div class="cm-bonds">${rows.join('')}</div>` : '';
+    return rows.length ? section(rows.length > 1 ? '🔗 Item combos' : '🔗 Item combo', rows.join(''), 'combos') : '';
   }
   // the outfits a card with upgrades changes into on the board, in order (the one it wears now is marked)
   function upgradesHtml(def) {
     const ups = !def.fused && (def.upgrades || (MB.CARDS[def.id] || {}).upgrades);
     if (!ups) return '';
     const now = def.outfit ? ups.indexOf(def.outfit) : -1;
-    const rows = ups.map((u, i) => `<div class="cm-upgrade${i === now ? ' now' : i < now ? ' past' : ''}">👗 <b>${u.name}</b> <span class="cm-cost">${u.cost}</span> gold: ${u.text}</div>`);
-    return `<div class="cm-bonds">${rows.join('')}</div>`;
+    const rows = ups.map((u, i) => `<div class="cm-upgrade${i === now ? ' now' : i < now ? ' past' : ''}">${face(def.id, u.costume)}
+      <div><b>${i + 1}. ${u.name}</b> <span class="cm-cost">${u.cost}</span><p>${u.text}</p></div></div>`);
+    return section('👗 Outfit upgrades <span>pay on the board, once a turn</span>', rows.join(''), 'upgrades');
   }
   function wardrobeHtml(def) {
     const list = def.type === 'unit' ? MB.UI.costumesOf(def.id) : [];
     if (!list.length) return '';
     const cur = MB.UI.save.costumes[def.id] || '';
-    const btn = (id, name) => `<button data-costume="${id}" class="${id === cur ? 'on' : ''}">${name}</button>`;
-    return `<div class="cm-wardrobe"><span>👗 Wardrobe</span>${btn('', MB.charById(def.id).outfit)}${list.map((o) => btn(o.id, o.name)).join('')}</div>`;
+    const btn = (id, name) => `<button data-costume="${id}" class="${id === cur ? 'on' : ''}" title="${name}">${face(def.id, id || null)}<span>${name}</span></button>`;
+    return section('👗 Wardrobe', `<div class="cm-wardrobe">${btn('', MB.charById(def.id).outfit)}${list.map((o) => btn(o.id, o.name)).join('')}</div>`);
   }
 
   // ---------------------------------------------------------------- new card / picture reveal

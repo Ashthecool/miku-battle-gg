@@ -303,7 +303,7 @@
       if (o.text) return;
       if (o.effect && typeof o.effect === 'object') o.text = describe(o.effect, { target: o.target, filter: o.filter });
       else o.text = TRIGGERS.filter((k) => o[k] && typeof o[k] === 'object').map((k) => describe(o[k], { trigger: k })).join(' ');
-      if (o.upgrades) o.text = [o.text, `Upgrades: pay ${o.upgrades.map((u) => u.cost).join(' → ')} gold on the board (once a turn) for new outfits.`].filter(Boolean).join(' ');
+      if (o.upgrades) o.text = [o.text, `👗 Outfits: ${o.upgrades.map((u) => u.cost).join(' → ')} gold, on the board.`].filter(Boolean).join(' ');
     };
     Object.values(MB.CARDS).forEach((c) => fill(c));
     Object.values(MB.CARDS).forEach((c) => (c.upgrades || []).forEach((u) => { if (!u.text) u.text = gainsText(u); }));
