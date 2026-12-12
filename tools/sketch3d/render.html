@@ -263,7 +263,8 @@ const ease = (k) => k * k * (3 - 2 * k);
 // (clip time linearly). A key with a branch is only used with --branch=<that>. Fields: clip (time in the GLB's clip), cam [azimuth, distance, height, look-at
 // height], look (0..1 head turned to the camera), spine and head [pitch, yaw, roll] degrees about the world axes on top
 // of the clip (pitch + leans forward, yaw + turns to his left, roll + tilts toward his right shoulder), lK/rK (0..1 hand on
-// its knee) with lAt/rAt [x, y, z] the spot that hand reaches for otherwise, eyes (their glow), mood (0 the set in its
+// its knee) with lAt/rAt [x, y, z] the spot that hand reaches for otherwise, eyes (their glow), blink (a blink starts at
+// this key; the value stretches it, 1 ordinary, 2 slow), mood (0 the set in its
 // colours, 1 all chalk and night), lamp (the room lamp, x its strength), glow (the room's glow light).
 const TR = {}, DRIFT = new Set(['clip', 'cam', 'mood', 'lamp']);
 const mixv = (a, b, k) => (Array.isArray(a) ? a.map((v, i) => v + (b[i] - v) * k) : a + (b - a) * k);
@@ -302,13 +303,17 @@ async function load() {
   model = root;
   root.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.layers.enable(FIG_LAYER); if (ROOM) o.material = new THREE.MeshLambertMaterial({ color: 0x050508 }); } if (o.isBone) bones[o.name] = o; });
   if (EYES) addEyes(root);
+  if ((ROOM && Q.get('seat') !== '0') || Q.get('seat') === '1') addSeat(root);
   // each frame starts from the rest pose: the clip doesn't animate every bone, and the turns added on top must not pile up
   for (const b of Object.values(bones)) b.userData.rest = b.quaternion.clone();
   if (ROOM) await buildRoom();
   if (KEYS) {
     const K = await (await fetch('/keys.json')).json();
     // keys of another branch (an answer the player didn't pick) are left out; --branch picks one
-    const keys = K.keys.filter((k) => !k.branch || k.branch === Q.get('branch')).sort((a, b) => a.t - b.t);
+    let keys = K.keys.filter((k) => !k.branch || k.branch === Q.get('branch')).sort((a, b) => a.t - b.t);
+    // blinks are moments, not poses: taken out first, so a key that only blinks doesn't move when other changes start
+    for (const k of keys) if (k.blink) BLINKS.push([k.t, +k.blink || 1]);
+    keys = keys.map(({ blink, ...k }) => k).filter((k) => Object.keys(k).some((n) => n !== 't' && n !== 'branch'));
     const last = {};
     keys.forEach((key, j) => {
       for (const [name, val] of Object.entries(key)) {
@@ -337,8 +342,9 @@ async function load() {
 }
 
 // The set (--room): room.json next to the props. Every prop is a GLB scaled to a height (h) or a depth (len), turned
-// (rot, degrees) and stood on the floor at [x, z]. The walls, floor planks, skirting, window and picture frames are
-// boxes built here: every seam is a line for the pencil.
+// (rot, degrees) and stood on the floor at [x, z]. The walls, ceiling, floor planks, skirting, window (or glass door,
+// with a railing outside), side windows, curtains, picture frames, rug and any extra boxes are built here from boxes:
+// every seam is a line for the pencil.
 let lamp = null, glow = null;
 async function buildRoom() {
   const R = await (await fetch('/room/room.json')).json();
@@ -353,12 +359,13 @@ async function buildRoom() {
   // floor planks along z, a hair apart
   paintAs = C.floor;
   for (let x = B.left; x < B.right; x += 0.2) box(0.196, 0.02, B.front - B.back, x + 0.1, -0.01, (B.front + B.back) / 2);
-  // back wall, with a hole for the window
+  // back wall, with a hole for the window (down to the floor for a glass door: window.y 0)
   paintAs = C.wall;
   const Wn = R.window, wx0 = Wn.x - Wn.w / 2, wx1 = Wn.x + Wn.w / 2, wy1 = Wn.y + Wn.h;
-  const back = (x0, x1, y0, y1) => box(x1 - x0, y1 - y0, T, (x0 + x1) / 2, (y0 + y1) / 2, B.back - T / 2);
+  const back = (x0, x1, y0, y1) => y1 > y0 && box(x1 - x0, y1 - y0, T, (x0 + x1) / 2, (y0 + y1) / 2, B.back - T / 2);
   back(B.left, wx0, 0, B.height); back(wx1, B.right, 0, B.height); back(wx0, wx1, 0, Wn.y); back(wx0, wx1, wy1, B.height);
-  // side walls
+  // ceiling and side walls
+  box(B.right - B.left + 2 * T, T, B.front - B.back, (B.left + B.right) / 2, B.height + T / 2, (B.front + B.back) / 2);
   box(T, B.height, B.front - B.back, B.left - T / 2, B.height / 2, (B.front + B.back) / 2);
   box(T, B.height, B.front - B.back, B.right + T / 2, B.height / 2, (B.front + B.back) / 2);
   // skirting boards
@@ -366,20 +373,66 @@ async function buildRoom() {
   box(B.right - B.left, 0.1, 0.02, (B.left + B.right) / 2, 0.05, B.back + 0.01);
   box(0.02, 0.1, B.front - B.back, B.left + 0.01, 0.05, (B.front + B.back) / 2);
   box(0.02, 0.1, B.front - B.back, B.right - 0.01, 0.05, (B.front + B.back) / 2);
-  // the window: frame, a cross of glazing bars and a sill
+  // the window: frame, glazing bars (window.cols x window.rows panes, default a cross) and a sill unless it is a door
   paintAs = C.window;
-  const f = 0.06, zf = B.back - T / 2;
+  const f = 0.06, zf = B.back - T / 2, cols = Wn.cols || 2, rows = Wn.rows || 2;
   box(Wn.w, f, 0.14, Wn.x, Wn.y + f / 2, zf); box(Wn.w, f, 0.14, Wn.x, wy1 - f / 2, zf);
   box(f, Wn.h, 0.14, wx0 + f / 2, Wn.y + Wn.h / 2, zf); box(f, Wn.h, 0.14, wx1 - f / 2, Wn.y + Wn.h / 2, zf);
-  box(0.035, Wn.h, 0.06, Wn.x, Wn.y + Wn.h / 2, zf); box(Wn.w, 0.035, 0.06, Wn.x, Wn.y + Wn.h * 0.55, zf);
-  box(Wn.w + 0.16, 0.04, 0.22, Wn.x, Wn.y - 0.02, B.back + 0.06);
-  // picture frames on the back wall: a frame and a recessed picture
-  for (const p of R.frames || []) {
-    paintAs = C.frame; box(p.w, p.h, 0.03, p.x, p.y, B.back + 0.015);
-    paintAs = C.picture; box(p.w - 0.08, p.h - 0.08, 0.01, p.x, p.y, B.back + 0.032);
+  for (let i = 1; i < cols; i++) box(0.035, Wn.h, 0.06, wx0 + Wn.w * i / cols, Wn.y + Wn.h / 2, zf);
+  for (let j = 1; j < rows; j++) box(Wn.w, 0.035, 0.06, Wn.x, Wn.y + Wn.h * (rows === 2 ? 0.55 : j / rows), zf);
+  if (Wn.y > 0.1) box(Wn.w + 0.16, 0.04, 0.22, Wn.x, Wn.y - 0.02, B.back + 0.06);
+  // outside it (window.rail: a balcony railing that high), dark against the sky
+  if (Wn.rail) {
+    paintAs = C.rail || C.frame;
+    const rz = B.back - 0.7, x0 = wx0 - 0.6, x1 = wx1 + 0.6;
+    box(x1 - x0, 0.04, 0.04, (x0 + x1) / 2, Wn.rail, rz); box(x1 - x0, 0.03, 0.03, (x0 + x1) / 2, Wn.rail * 0.5, rz);
+    for (let x = x0; x <= x1 + 1e-3; x += 0.32) box(0.035, Wn.rail, 0.035, x, Wn.rail / 2, rz);
+    box(x1 - x0, 0.02, 0.8, (x0 + x1) / 2, -0.01, B.back - 0.4);
   }
-  paintAs = C.rug;
-  if (R.rug) box(R.rug.w, 0.012, R.rug.d, R.rug.x, 0.006, R.rug.z);
+  // a spot on a wall: back (x along it), left or right (z along it, from the room's back); out = off the wall
+  const onWall = (wall, along, y, out) => wall === 'left' ? [B.left + out, y, along] : wall === 'right' ? [B.right - out, y, along] : [along, y, B.back + out];
+  const flat = (wall, w, h, d, along, y, out) => { const [x, yy, z] = onWall(wall, along, y, out); return wall === 'left' || wall === 'right' ? box(d, h, w, x, yy, z) : box(w, h, d, x, yy, z); };
+  // windows on the side walls (sideWindows: wall, at (z), y, w, h): a frame round a pane of night glass and a cross
+  for (const s of R.sideWindows || []) {
+    paintAs = C.glass || '#1c2448'; flat(s.wall, s.w, s.h, 0.01, s.at, s.y + s.h / 2, 0.005);
+    paintAs = C.window;
+    flat(s.wall, s.w, f, 0.08, s.at, s.y + f / 2, 0.04); flat(s.wall, s.w, f, 0.08, s.at, s.y + s.h - f / 2, 0.04);
+    flat(s.wall, f, s.h, 0.08, s.at - s.w / 2 + f / 2, s.y + s.h / 2, 0.04); flat(s.wall, f, s.h, 0.08, s.at + s.w / 2 - f / 2, s.y + s.h / 2, 0.04);
+    flat(s.wall, 0.03, s.h, 0.04, s.at, s.y + s.h / 2, 0.02); flat(s.wall, s.w, 0.03, 0.04, s.at, s.y + s.h * 0.55, 0.02);
+    flat(s.wall, s.w + 0.14, 0.04, 0.16, s.at, s.y - 0.02, 0.08);
+  }
+  // curtains (wall, from, to along it, y0, y1, color, out): pleats, thin strips stepping in and out, under a rod
+  for (const c of R.curtains || []) {
+    paintAs = c.color || '#e6e8f0';
+    const n = Math.max(3, Math.round(Math.abs(c.to - c.from) / 0.045)), out = c.out ?? 0.1;
+    for (let i = 0; i < n; i++) {
+      const along = c.from + (c.to - c.from) * (i + 0.5) / n, sway = Math.sin(i * 2.1) * 0.012;
+      flat(c.wall, Math.abs(c.to - c.from) / n + 0.012, c.y1 - c.y0, 0.015, along, (c.y0 + c.y1) / 2, out + (i % 2 ? 0.03 : 0) + sway);
+    }
+    if (c.rod) { paintAs = C.frame; flat(c.wall, c.rod, 0.025, 0.025, c.rodAt ?? (c.from + c.to) / 2, c.y1 + 0.03, out + 0.01); }
+  }
+  // picture frames (wall defaults to back; x along it): a frame and a recessed picture
+  for (const p of R.frames || []) {
+    const w = p.wall || 'back';
+    paintAs = C.frame; flat(w, p.w, p.h, 0.03, p.x, p.y, 0.015);
+    paintAs = p.picture || C.picture; flat(w, p.w - 0.07, p.h - 0.07, 0.01, p.x, p.y, 0.032);
+  }
+  // the rug, with a pale border band and an inner field (rug.border)
+  if (R.rug) {
+    const g = R.rug;
+    paintAs = C.rug; box(g.w, 0.012, g.d, g.x, 0.006, g.z);
+    if (g.border) {
+      paintAs = g.border; box(g.w - 0.16, 0.014, g.d - 0.16, g.x, 0.007, g.z);
+      paintAs = C.rug; box(g.w - 0.26, 0.016, g.d - 0.26, g.x, 0.008, g.z);
+      paintAs = g.border; box(g.w - 0.5, 0.017, g.d - 0.5, g.x, 0.0085, g.z);
+      paintAs = C.rug; box(g.w - 0.56, 0.018, g.d - 0.56, g.x, 0.009, g.z);
+    }
+  }
+  // anything else, as boxes: { size: [w, h, d], at: [x, y (bottom), z], color, rot (degrees) }
+  for (const b of R.boxes || []) {
+    paintAs = b.color || C.frame;
+    box(b.size[0], b.size[1], b.size[2], b.at[0], b.at[1] + b.size[1] / 2, b.at[2]).rotation.y = THREE.MathUtils.degToRad(b.rot || 0);
+  }
   scene.add(set);
   const loader = new GLTFLoader();
   for (const p of R.props) {
@@ -412,6 +465,8 @@ async function buildRoom() {
   if (R.moon) { const m = new THREE.DirectionalLight(0xffffff, R.moon[3] ?? 0.8); m.position.set(R.moon[0], R.moon[1], R.moon[2]); scene.add(m); }
   if (R.lamp) { lamp = new THREE.PointLight(0xffe2b0, R.lamp[3] ?? 3, 4, 1.5); lamp.position.set(R.lamp[0], R.lamp[1], R.lamp[2]); lamp.userData.base = lamp.intensity; scene.add(lamp); }
   // a light that can come on inside the room on cue (the "glow" key), e.g. from an opening wardrobe
+  // more small lights that stay on: [x, y, z, strength, colour]
+  for (const l of R.lights || []) { const p = new THREE.PointLight(l[4] || 0xffe2b0, l[3] ?? 1, 2.5, 1.5); p.position.set(l[0], l[1], l[2]); scene.add(p); }
   if (R.glow) { glow = new THREE.PointLight(0xffffff, 0, 3.5, 1.2); glow.position.set(R.glow[0], R.glow[1], R.glow[2]); scene.add(glow); }
 }
 // where the figure's joints are at a frame (for placing the set around a pose)
@@ -423,7 +478,26 @@ window.probe = (i) => {
   return out;
 };
 
-// Finds the face in the bind pose (a ray from in front of the head, at eye height) and pins two dots to the Head bone there.
+// A seat (with --room, unless --seat=0): Meshy's skinning flattens the hips when the legs bend to sit, so from the side
+// there is no bottom and from the front the crotch is a gap. A rounded pelvis rides on the Hips bone to fill it out.
+// --seatSize=x,y,z (times half the hip width) and --seatAt=y,z (offset from between the hip joints, same unit) tune it.
+function addSeat(root) {
+  const L = bones.LeftUpLeg, R = bones.RightUpLeg, hips = bones.Hips;
+  if (!L || !R || !hips) return;
+  root.updateMatrixWorld(true);
+  const l = L.getWorldPosition(new THREE.Vector3()), r = R.getWorldPosition(new THREE.Vector3());
+  const half = l.distanceTo(r) / 2, sz = list('seatSize', [2.1, 1.2, 1.25]), off = list('seatAt', [0.3, -1.15]);
+  const seat = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshLambertMaterial({ color: 0x050508 }));
+  seat.scale.set(half * sz[0], half * sz[1], half * sz[2]);
+  seat.position.copy(l.lerp(r, 0.5)).add(new THREE.Vector3(0, half * off[0], half * off[1]));
+  seat.layers.enable(FIG_LAYER); seat.frustumCulled = false;
+  scene.add(seat);
+  hips.attach(seat);
+}
+
+// Finds the face in the bind pose (a ray from in front of the head, at eye height) and pins two dots to the Head bone
+// there: flat discs on the face, so they narrow as the head turns, and fade as the face turns from the camera (no hard
+// hiding behind the hair or the head, which made them blink off and on). A blink (keys: "blink") closes them like lids.
 function addEyes(root) {
   const head = bones.Head, front = bones.headfront, top = bones.head_end;
   if (!head || !front || !top) { console.warn('eyes: no Head/headfront/head_end bones'); return; }
@@ -436,21 +510,49 @@ function addEyes(root) {
   const meshes = [];
   root.traverse((o) => { if (o.isMesh) meshes.push(o); });
   const ray = new THREE.Raycaster();
-  const dotGeo = new THREE.SphereGeometry(r, 12, 8), dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const dotGeo = new THREE.CircleGeometry(r * 1.1, 20);
+  const hq = head.getWorldQuaternion(new THREE.Quaternion()).invert();
   for (const s of [-1, 1]) {
     const aim = centre.clone().addScaledVector(side, s * gap);
     ray.set(aim.clone().addScaledVector(fwd, headH * 2), fwd.clone().negate());
     const hit = ray.intersectObjects(meshes, false)[0];
     const at = hit ? hit.point.addScaledVector(fwd, r * 0.6) : aim.addScaledVector(fwd, headH * 0.45);
-    const dot = new THREE.Mesh(dotGeo, dotMat);
+    // facing out of the face there (a little toward straight ahead, so the two look the same way), upright
+    let n = fwd.clone();
+    if (hit && hit.face) n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).lerp(fwd, 0.5).normalize();
+    const up = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y).normalize(), x = up.clone().cross(n);
+    const dot = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, side: THREE.DoubleSide }));
     dot.layers.set(EYE_LAYER);
     dot.position.copy(head.worldToLocal(at));
+    dot.quaternion.copy(hq).multiply(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, up, n)));
     dot.scale.divideScalar(head.getWorldScale(new THREE.Vector3()).x);
+    dot.userData.s = dot.scale.x;
     head.add(dot);
     eyeDots.push(dot);
   }
 }
 const eyeDots = [];
+// each frame: how open the lids are (1 open, 0 shut) and how much each eye faces the camera
+function placeEyes(open) {
+  const p = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Quaternion();
+  for (const d of eyeDots) {
+    d.getWorldPosition(p); n.set(0, 0, 1).applyQuaternion(d.getWorldQuaternion(q));
+    const facing = n.dot(camera.position.clone().sub(p).normalize());
+    d.material.opacity = THREE.MathUtils.smoothstep(facing, 0.12, 0.42);
+    d.scale.set(d.userData.s, d.userData.s * Math.max(0.001, open), d.userData.s);
+  }
+}
+// a blink at time tb lasting k (1 = an ordinary blink): the lids drop fast, rest a moment and lift slower
+const BLINKS = [];
+function lids(T) {
+  let open = 1;
+  for (const [tb, k] of BLINKS) {
+    const u = (T - tb) / k;
+    if (u < 0 || u > 0.26) continue;
+    open = Math.min(open, u < 0.07 ? 1 - ease(u / 0.07) : u < 0.11 ? 0 : ease((u - 0.11) / 0.15));
+  }
+  return open;
+}
 // where the face is on screen this frame: around the eyes and down to the jaw (the Head bone), for the pure-black zone
 function placeFace() {
   if (eyeDots.length < 2 || !bones.Head) return;
@@ -474,7 +576,8 @@ window.frame = (i) => {
     const ct = at('clip', T, 0);
     for (const x of samplers) x.node[x.prop].fromArray(x.interp.evaluate(ct));
     model.updateMatrixWorld(true);
-    const c = at('cam', T, [0, 3.2, 1.2, LOOK]);
+    // --cam=az,dist,h,look overrides the keyed camera (to look at a pose from another side)
+    const c = Q.has('cam') ? list('cam') : at('cam', T, [0, 3.2, 1.2, LOOK]);
     az = THREE.MathUtils.degToRad(c[0]);
     camera.position.set(Math.sin(az) * c[1], c[2], Math.cos(az) * c[1]);
     camera.lookAt(0, c[3] ?? LOOK, 0);
@@ -517,6 +620,7 @@ window.frame = (i) => {
   if (EYES) {
     camera.updateMatrixWorld();
     placeFace();
+    placeEyes(KEYS ? lids(T0 + t) : 1);
     scene.overrideMaterial = blackMat; renderer.setRenderTarget(eyeRT); renderer.clear(); renderer.render(scene, camera);
     scene.overrideMaterial = null; camera.layers.set(EYE_LAYER); renderer.autoClear = false;
     renderer.render(scene, camera);
