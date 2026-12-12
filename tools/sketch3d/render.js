@@ -15,6 +15,7 @@
 //   --lookup=2.5,4            between these seconds the head turns to look into the camera (Meshy rigs only)
 //   --hands=knees             the hands rest on the knees whatever the clip does (--kneeAt, --kneeUp move the spot)
 //   --line=1.4 --wobble=2.2   line width and how far the lines wander (pixels); --hatch=1 (0 turns the hatching off)
+//   --cel                     anime cel look: flat bands of light with hard edges, clean outlines, no pencil hatching
 //   --dark                    charcoal: the figure drawn black, with chalk strokes where the light falls (Anon)
 //   --eyes                    two small white dots for eyes, pinned to the head (Anon); --eyeH, --eyeGap, --eyeSize tune them
 //   --room=<room.json>        a set around the figure: Meshy props and walls, floor and a window, drawn in chalk on

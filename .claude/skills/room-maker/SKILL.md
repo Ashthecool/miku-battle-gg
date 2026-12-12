@@ -89,6 +89,9 @@ The room's lights (`lamp`, `lights`, `moon`) cast shadows, the figure's included
 picture frame takes `image`: a picture file next to room.json, cropped to the frame's shape (`ffmpeg ... crop`). Use a
 2D image from the game's own art (game/assets/backgrounds) rather than generating one.
 
+`--cel` gives the anime cel look: the lit colours cut into flat tones (`--celBands=4`) with clean outlines a darker
+shade of the colour, and no pencil hatching. It is made in the post shader, so the room needs no other materials.
+
 **Moving furniture the figure sits on.** The figure and every camera key are fixed around the origin, so move the
 room around the bed instead: the walls, and everything standing against them, by the same amount. Then check that
 every keyed camera is still inside the walls (`x = sin(az)·dist`, `z = cos(az)·dist`). A camera outside shows only
