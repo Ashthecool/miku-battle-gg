@@ -365,19 +365,20 @@
     const bonds = def.fused ? [def.bond] : def.type === 'unit' ? MB.bondsOf(def.id) : [];
     const badge = (bonds.length ? `<div class="card-bond" title="Relationship">${def.fused ? MB.BOND_TIERS[def.bond.tier].hearts : '♥'}</div>` : '') +
       (!def.fused && (def.combo || MB.combosOf(def.id).length) ? `<div class="card-combo${bonds.length ? ' second' : ''}" title="Item combo">🔗</div>` : '');
-    // three or more keywords only fit as icons (the close-up spells them out); long texts get a smaller font
-    const kwList = def.kw || [], iconsOnly = kwList.length >= 3;
-    const kws = kwList.map((k) => iconsOnly ? `<b title="${MB.KEYWORDS[k].name}">${MB.KEYWORDS[k].icon}</b>` : `<b>${MB.KEYWORDS[k].icon} ${MB.KEYWORDS[k].name}</b>`).join(' ');
-    const len = (def.text || '').length + (def.type === 'unit' ? def.attack.name.length : 0)
-      + (iconsOnly ? 20 : kwList.reduce((n, k) => n + MB.KEYWORDS[k].name.length + 4, 0));
+    // keywords (and outfit upgrades) are coloured tags over the text; long texts get a smaller font
+    const kwList = def.kw || [], ups = !def.fused && (def.upgrades || (MB.CARDS[def.id] || {}).upgrades);
+    const tags = kwList.map((k) => `<b class="kw-${k}" title="${MB.KEYWORDS[k].text}">${MB.KEYWORDS[k].name}</b>`)
+      .concat(ups ? [`<b class="kw-outfits" title="Outfit upgrades: ${ups.map((u) => u.cost).join(' → ')} gold, on the board">${ups.length} Outfits</b>`] : []).join('');
+    const text = cardText(def.text);
+    const len = text.replace(/<[^>]+>/g, '').length + (def.type === 'unit' ? def.attack.name.length : 0) + (tags ? 16 : 0);
     const dense = len > 100 ? ' dense-2' : len > 88 ? ' dense' : '';
     c.innerHTML = `
       <div class="card-art${def.fused ? ' duo' : ''}">${art}</div>${badge}
       <div class="cost">${def.cost}</div>
       <div class="card-name">${def.name}</div>
       <div class="card-body${dense}">
-        ${kws ? `<div class="kws${iconsOnly ? ' icons' : ''}">${kws}</div>` : ''}
-        <div class="card-text">${def.text || ''}</div>
+        ${tags ? `<div class="kws">${tags}</div>` : ''}
+        ${text ? `<div class="card-text">${text}</div>` : ''}
         ${def.type === 'unit' && def.attack.name ? `<div class="card-attack"><span>${def.attack.name}</span></div>` : ''}
       </div>
       ${def.type === 'unit' ? `<div class="stat atk">${def.atk}</div><div class="stat hp">${def.hp}</div>` : '<div class="spell-tag">ITEM</div>'}
@@ -390,6 +391,14 @@
       c.appendChild(el('div', 'shine', '<i>✦</i><i>✦</i><i>✦</i>'));
     }
     return c;
+  }
+
+  // a card's rules text for its face: the outfit sentence goes (a tag says it), triggers ("On play:") become labels
+  // and numbers stand out
+  function cardText(t) {
+    return (t || '').replace(/\s*Outfits: [^.]*\./, '').trim()
+      .replace(/(^|[.!] )([A-Z][A-Za-z' ]{1,30}):/g, '$1<em>$2</em>')
+      .replace(/(^|[\s(])([+-]?\d+(?:\/[+-]?\d+)?(?: (?:damage|HP|ATK|gold|cards?))?)(?=[\s.,;:!)]|$)/g, '$1<b>$2</b>');
   }
 
   // A long card text may still not fit the dense sizes: its font shrinks until it does. That needs layout, so it is

@@ -298,8 +298,20 @@ mb-attack-art.attack-art { display: inline-block; width: 1.15em; height: 1.15em;
 .card-name { position: absolute; top: 108px; left: 8px; right: 8px; text-align: center; font: 800 14px 'Segoe UI'; padding: 3px 4px; border-radius: 8px;
   background: linear-gradient(90deg, #0008, var(--rc), #0008); text-shadow: 0 1px 2px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-body { position: absolute; top: 134px; left: 8px; right: 8px; bottom: 24px; font-size: 10.5px; text-align: center; line-height: 1.25; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
-.kws b { color: #ffe680; }
-.kws.icons { font-size: 14px; letter-spacing: 3px; line-height: 1.1; }
+/* card face: keywords as coloured tags (dark text on every fill), the trigger as a label, numbers in gold */
+.kws { display: flex; flex-wrap: wrap; justify-content: center; gap: .3em; }
+.kws b { --k: #ffe680; font: 900 .78em/1 'Segoe UI', sans-serif; letter-spacing: .07em; text-transform: uppercase; color: #1a1030;
+  padding: .28em .55em .24em; border-radius: .35em; background: linear-gradient(180deg, color-mix(in srgb, var(--k) 55%, #fff), var(--k));
+  box-shadow: 0 0 0 1px #0006, 0 .1em .4em color-mix(in srgb, var(--k) 45%, transparent); white-space: nowrap; }
+.kws .kw-taunt { --k: #a9bdd1; } .kws .kw-haste { --k: #ffe14a; } .kws .kw-ranged { --k: #8be07a; } .kws .kw-shield { --k: #6ec8ff; }
+.kws .kw-lifesteal { --k: #ff7ab8; } .kws .kw-poison { --k: #b4e85a; } .kws .kw-frenzy { --k: #ff9a4a; } .kws .kw-freeze { --k: #a8ecff; }
+.kws .kw-burn { --k: #ff7a5a; } .kws .kw-guardian { --k: #fff0a0; } .kws .kw-stealth { --k: #c2b2e2; } .kws .kw-tipsy { --k: #e8a8ff; }
+.kws .kw-rebel { --k: #ff6f7d; } .kws .kw-splash { --k: #6fd0ff; } .kws .kw-attackAll { --k: #7fb8ff; } .kws .kw-curse { --k: #c590ff; }
+.kws .kw-outfits { --k: #ff9fd2; }
+.card-text { color: #f1ecff; }
+.card-text em { font-style: normal; font-weight: 900; font-size: .82em; letter-spacing: .05em; text-transform: uppercase; color: var(--rc); }
+.card.r-common .card-text em { color: #dfe6ee; }
+.card-text b { color: #ffe27a; font-weight: 900; }
 .card-body.dense { font-size: 9.5px; line-height: 1.2; gap: 1px; }
 .card-body.dense-2 { font-size: 8.8px; line-height: 1.18; gap: 1px; }
 /* the attack's name between two thin blades that end in a diamond, in the attack's colour */
