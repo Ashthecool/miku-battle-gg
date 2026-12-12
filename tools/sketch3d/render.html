@@ -341,8 +341,8 @@ async function load() {
   } else window.clipInfo = { name: null, all: [] };
 }
 
-// The set (--room): room.json next to the props. Every prop is a GLB scaled to a height (h) or a depth (len), turned
-// (rot, degrees) and stood on the floor at [x, z]. The walls, ceiling, floor planks, skirting, window (or glass door,
+// The set (--room): room.json next to the props. Every prop is a GLB scaled to a height (h), depth (len) or width (w),
+// turned (rot, degrees) and stood on the floor, or on another prop (on), at [x, z]. The walls, ceiling, floor planks, skirting, window (or glass door,
 // with a railing outside), side windows, curtains, picture frames, rug and any extra boxes are built here from boxes:
 // every seam is a line for the pencil.
 let lamp = null, glow = null;
@@ -434,32 +434,58 @@ async function buildRoom() {
     box(b.size[0], b.size[1], b.size[2], b.at[0], b.at[1] + b.size[1] / 2, b.at[2]).rotation.y = THREE.MathUtils.degToRad(b.rot || 0);
   }
   scene.add(set);
-  const loader = new GLTFLoader();
+  // Each prop is its own object (id, default its GLB's name): a lamp, a pillow or a bottle stands on another prop with
+  // on: "<id>" (y then counts from that prop's top), so the furniture stays bare and what sits on it can be moved,
+  // swapped or left out one at a time (hide: true). One GLB can be used for several props (two pillows).
+  // Size: h (height), len (depth, z) or w (width, x), after the turn; stretch: [x, y, z] multiplies on top of that.
+  const loader = new GLTFLoader(), tops = {};
   for (const p of R.props) {
+    if (p.hide) continue;
+    const id = p.id || p.glb.replace(/\.glb$/, '');
     const g = (await loader.loadAsync('/room/' + p.glb)).scene;
     g.rotation.y = THREE.MathUtils.degToRad(p.rot || 0);
     let bb = new THREE.Box3().setFromObject(g), sz = bb.getSize(new THREE.Vector3());
-    g.scale.setScalar(p.h ? p.h / sz.y : p.len / sz.z);
+    const k = p.h ? p.h / sz.y : p.len ? p.len / sz.z : p.w / sz.x, st = p.stretch || [1, 1, 1];
+    g.scale.set(k * st[0], k * st[1], k * st[2]);
     bb = new THREE.Box3().setFromObject(g);
     const c = bb.getCenter(new THREE.Vector3());
-    g.position.set(p.at[0] - c.x, (p.y || 0) - bb.min.y, p.at[1] - c.z);
+    if (p.on && !(p.on in tops)) console.warn(`prop ${id}: on "${p.on}" is not an earlier prop`);
+    g.position.set(p.at[0] - c.x, (tops[p.on] || 0) + (p.y || 0) - bb.min.y, p.at[1] - c.z);
     scene.add(g);
     g.updateMatrixWorld(true);
     bb = new THREE.Box3().setFromObject(g);
     const sz2 = bb.getSize(new THREE.Vector3()), v = new THREE.Vector3(), base = new THREE.Color(p.color || '#7a5236');
     const inR = (r, val) => !r || (val >= r[0] && val <= r[1]);
+    // keep: { x, y, z } ranges (0..1 across its box, like paint): only that part of the model is used, e.g. one panel
+    // of a pair of curtains; the part is then what stands at [x, z]
+    const K = p.keep, kept = () => inR(K.x, v.x) && inR(K.y, v.y) && inR(K.z, v.z), kb = new THREE.Box3(), w = new THREE.Vector3();
     g.traverse((o) => {
       if (!o.isMesh) return;
-      const pos = o.geometry.attributes.position, col = new Float32Array(pos.count * 3);
+      const pos = o.geometry.attributes.position, col = new Float32Array(pos.count * 3), keep = K && new Uint8Array(pos.count);
       for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).sub(bb.min).divide(sz2);
+        w.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        v.copy(w).sub(bb.min).divide(sz2);
+        if (keep && (keep[i] = kept())) kb.expandByPoint(w);
         let c = base;
         for (const r of p.paint || []) if (inR(r.x, v.x) && inR(r.y, v.y) && inR(r.z, v.z)) c = r.cc || (r.cc = new THREE.Color(r.c));
         col.set([c.r, c.g, c.b], i * 3);
       }
       o.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      if (keep) {
+        if (!o.geometry.index) o.geometry.setIndex([...Array(pos.count).keys()]);
+        const idx = o.geometry.index.array, out = [];
+        for (let t = 0; t + 2 < idx.length; t += 3) if (keep[idx[t]] && keep[idx[t + 1]] && keep[idx[t + 2]]) out.push(idx[t], idx[t + 1], idx[t + 2]);
+        o.geometry.setIndex(out);
+        o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere();
+      }
       o.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     });
+    if (K) {
+      const c2 = kb.getCenter(new THREE.Vector3());
+      g.position.x += p.at[0] - c2.x; g.position.z += p.at[1] - c2.z;
+      bb = kb;
+    }
+    tops[id] = bb.max.y;
   }
   // moonlight: a soft light from outside the window, onto the floor, the bed and the tops of things
   if (R.moon) { const m = new THREE.DirectionalLight(0xffffff, R.moon[3] ?? 0.8); m.position.set(R.moon[0], R.moon[1], R.moon[2]); scene.add(m); }
