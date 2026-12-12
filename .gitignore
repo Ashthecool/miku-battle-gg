@@ -31,3 +31,6 @@ tools/youtube/.token.json
 tools/youtube/client_secret*.json
 youtube_uploader_mcp.log
 /.secrets/
+
+# sketch3d tool dependencies (three.js, installed with npm)
+tools/sketch3d/node_modules/

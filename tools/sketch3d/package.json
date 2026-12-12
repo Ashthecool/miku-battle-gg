@@ -1,0 +1,8 @@
+{
+  "name": "sketch3d",
+  "private": true,
+  "description": "Renders Meshy 3D models as hand-drawn pencil sketches (tools only, not shipped with the game)",
+  "dependencies": {
+    "three": "^0.187.0"
+  }
+}

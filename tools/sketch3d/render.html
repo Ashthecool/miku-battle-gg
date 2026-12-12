@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<!-- Draws a 3D model (a Meshy GLB) as a pencil sketch, one frame at a time. Driven by render.js, which calls
+     window.frame(i) and saves the canvas. The model is only a guide: three passes render its depth, surface
+     direction and light, and a post shader turns them into wobbly pencil outlines, crease lines and cross-hatching
+     on paper. The wobble changes `boil` times a second, like hand-drawn animation. Query parameters: see render.js. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>html, body { margin: 0; background: transparent; } canvas { display: block; }</style>
+<script type="importmap">{ "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => (Q.has(k) ? +Q.get(k) : d);
+const list = (k, d) => (Q.has(k) ? Q.get(k).split(',').map(Number) : d);
+const W = num('w', 720), H = num('h', 960), FPS = num('fps', 24), BOIL = num('boil', 8), DUR = num('dur', 4);
+const ALPHA = Q.get('alpha') === '1';
+// camera path: azimuth (degrees, 0 = in front), distance and height go from the first value to the second over the shot
+const AZ = list('az', [0, 0]), DIST = list('dist', [3.2, 3.2]), CAMH = list('camh', [1.2, 1.2]), LOOK = num('look', 1.0);
+const CLIP = Q.get('clip'), CLIP_AT = num('clipAt', 0), CLIP_SPEED = num('clipSpeed', 1);
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H);
+renderer.setClearColor(0x000000, 0);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(num('fov', 32), W / H, 0.05, 30);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+key.position.set(-2.5, 4, 3);
+scene.add(key);
+
+// render targets: surface directions (with the depth attached) and light
+const rt = () => new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType });
+const nrmRT = rt(); nrmRT.depthTexture = new THREE.DepthTexture(W, H);
+const litRT = rt();
+// --eyes: two small white dots on the face (Anon), drawn in a pass of their own so they don't wobble with the pencil.
+// The body is drawn black into eyeRT first, so the head hides them when it bows or turns away.
+const EYES = Q.get('eyes') === '1', EYE_LAYER = 1;
+const eyeRT = rt();
+const blackMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+// both sides: Meshy meshes can have small holes (a pocket, a cuff) that would otherwise let the background through
+const nrmMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+const litMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+blackMat.side = THREE.DoubleSide;
+
+const post = new THREE.ShaderMaterial({
+  uniforms: {
+    tN: { value: nrmRT.texture }, tD: { value: nrmRT.depthTexture }, tL: { value: litRT.texture }, tE: { value: eyeRT.texture },
+    eyes: { value: EYES ? 1 : 0 }, eyeK: { value: 1 },
+    face: { value: 0 }, faceR: { value: 0 }, faceC: { value: new THREE.Vector2() },
+    res: { value: new THREE.Vector2(W, H) }, seed: { value: 0 }, near: { value: camera.near }, far: { value: camera.far },
+    alphaOut: { value: ALPHA ? 1 : 0 }, lineW: { value: num('line', 1.4) }, wobble: { value: num('wobble', 2.2) },
+    hatch: { value: num('hatch', 1) }, dark: { value: Q.get('dark') === '1' ? 1 : 0 },
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+  fragmentShader: /* glsl */`
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D tN, tD, tL, tE; uniform vec2 res; uniform float seed, near, far, alphaOut, lineW, wobble, hatch, dark, eyes, eyeK, face, faceR; uniform vec2 faceC;
+    float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+      return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+    float lin(float z){ float n = z * 2. - 1.; return 2. * near * far / (far + near - n * (far - near)); }
+    bool solid(vec2 uv){ return texture2D(tD, uv).r < 0.9999; }
+    // an outline or crease at uv: jumps in depth (relative to the distance) and in surface direction
+    float edge(vec2 uv, float w){
+      vec2 px = w / res;
+      float dc = lin(texture2D(tD, uv).r); vec3 nc = texture2D(tN, uv).xyz * 2. - 1.;
+      float de = 0., ne = 0.; bool sc = solid(uv);
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.7853982; vec2 o = vec2(cos(a), sin(a)) * px;
+        vec2 u = uv + o; bool s = solid(u);
+        if (s != sc) { de = 1.; continue; }
+        if (!s) continue;
+        de = max(de, abs(lin(texture2D(tD, u).r) - dc) / dc);
+        ne = max(ne, 1. - dot(nc, texture2D(tN, u).xyz * 2. - 1.));
+      }
+      return clamp(smoothstep(0.035, 0.08, de) + smoothstep(0.22, 0.5, ne) * 0.8, 0., 1.);
+    }
+    // the uv pushed about by a slow noise field that changes with each boil step: the hand that never draws the same line twice
+    vec2 wob(vec2 uv, float s){
+      vec2 p = uv * vec2(res.x / res.y, 1.) * 7.;
+      return uv + (vec2(noise(p + s * 13.1), noise(p + s * 7.7 + 31.)) - 0.5) * wobble * 2. / res;
+    }
+    // pencil hatching: parallel strokes along dir, broken into dashes, darker where the light is lower
+    float strokes(vec2 px, float ang, float gap, float s){
+      vec2 d = vec2(cos(ang), sin(ang)), n = vec2(-d.y, d.x);
+      float along = dot(px, d), across = dot(px, n) / gap + noise(vec2(along * 0.02, s)) * 0.6;
+      float line = 1. - smoothstep(0.0, 0.18, abs(fract(across) - 0.5) * 2. - 0.62);
+      float dash = smoothstep(0.25, 0.45, noise(vec2(along / 38., floor(across) * 3.7 + s)));
+      return line * dash;
+    }
+    void main(){
+      vec2 px = gl_FragCoord.xy;
+      vec2 u1 = wob(vUv, seed), u2 = wob(vUv, seed + 3.3);
+      bool inside = solid(u1);
+      float lineA = edge(u1, lineW), lineB = edge(u2, lineW * 1.6) * 0.55;
+      float ink = max(lineA, lineB);
+      float lum = texture2D(tL, u1).r;
+      float shade = 0.;
+      if (inside && hatch > 0.) {
+        vec2 hp = px + (vec2(noise(px / 90. + seed), noise(px / 90. - seed)) - 0.5) * 6.;
+        shade = max(shade, strokes(hp, 0.85, 5., seed) * smoothstep(0.62, 0.4, lum) * 0.5);
+        shade = max(shade, strokes(hp, -0.7, 6., seed + 1.) * smoothstep(0.4, 0.22, lum) * 0.6);
+        shade = max(shade, strokes(hp, 0.15, 4.5, seed + 2.) * smoothstep(0.22, 0.06, lum) * 0.7);
+        shade *= hatch;
+      }
+      float grain = 0.8 + 0.2 * noise(px * 0.9 + seed);
+      vec3 paper = vec3(0.95, 0.925, 0.86) * (0.97 + 0.03 * noise(px * 0.35));
+      vec3 graphite = vec3(0.16, 0.16, 0.2);
+      vec3 col;
+      if (dark > 0.5 && inside) {
+        // charcoal: a black figure rubbed in, lifted a little where the light falls, and pale chalk strokes only on
+        // the folds the light catches. Outlines and creases stay dark at the edge, chalky inside.
+        vec2 hp = px + (vec2(noise(px / 90. + seed), noise(px / 90. - seed)) - 0.5) * 6.;
+        // with --eyes the face is pure black: no creases or chalk there, so no nose or cheeks show, only the eyes
+        float bare = 1. - face * (1. - smoothstep(faceR * 0.7, faceR, length(px - faceC)));
+        vec3 coal = vec3(0.035, 0.03, 0.05) + vec3(0.06, 0.06, 0.075) * smoothstep(0.4, 0.95, lum) * (0.85 + 0.15 * noise(px * 0.5 + seed)) * bare;
+        float hi = max(strokes(hp, 0.85, 5., seed) * smoothstep(0.55, 0.85, lum) * 0.25,
+                       strokes(hp, -0.7, 6., seed + 1.) * smoothstep(0.8, 0.98, lum) * 0.35) * hatch * bare;
+        float crease = edge(u1, lineW) * 0.22 * bare;
+        col = mix(coal, vec3(0.8, 0.78, 0.84), clamp(hi + crease, 0., 1.) * grain);
+        ink = 1.;
+      } else if (dark > 0.5) {
+        // around the charcoal figure: a pale rim, like light from behind (the trailer's Anon)
+        ink *= grain;
+        col = vec3(0.88, 0.87, 0.93);
+      } else {
+        ink = clamp(ink + shade, 0., 1.) * grain;
+        if (inside) paper *= mix(0.9, 1., smoothstep(0.1, 0.8, lum)); // a faint smudge of tone under the hatching
+        col = mix(paper, graphite, ink);
+      }
+      float a = alphaOut > 0.5 ? (inside ? 1. : ink) : 1.;
+      if (eyes > 0.5) {
+        // a hard white point with a tight white bloom and a wide faint haze; eyeK dims them while the head is down
+        float dot = texture2D(tE, vUv).r, near = 0., wide = 0.;
+        for (int i = 0; i < 16; i++) {
+          vec2 d = vec2(cos(float(i) * 0.3927), sin(float(i) * 0.3927)) / res;
+          near += texture2D(tE, vUv + d * 2.).r + texture2D(tE, vUv + d * 4.).r * 0.6;
+          wide += texture2D(tE, vUv + d * 9.).r + texture2D(tE, vUv + d * 16.).r * 0.5;
+        }
+        near = clamp(near / 12., 0., 1.); wide = clamp(wide / 14., 0., 1.);
+        float glow = clamp(near * 0.9 + wide * 0.35, 0., 1.) * eyeK;
+        col = mix(col, vec3(0.93, 0.95, 1.), glow);
+        col = mix(col, vec3(1.), clamp(dot * (0.4 + eyeK), 0., 1.));
+        a = max(a, max(dot, glow));
+      }
+      gl_FragColor = vec4(col, a);
+    }`,
+  transparent: true, depthTest: false, depthWrite: false,
+});
+const quadScene = new THREE.Scene();
+quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), post));
+const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+let mixer = null, action = null, model = null;
+const bones = {};
+// --lookup=from,to (seconds): over that span the head turns to look into the camera, on top of the clip. The turn is
+// shared by the neck and the head (not the spine: straightening the back would lift the arms with it); it needs
+// Meshy's rig (bones neck and Head, and the headfront marker).
+const LOOKUP = Q.has('lookup') ? list('lookup') : null;
+const LOOK_SHARE = [['neck', 0.45], ['Head', 0.55]];
+// --hands=knees: whatever the clip does with the arms, each hand rests on its knee (two-bone CCD: forearm, then upper
+// arm, turned until the hand reaches a spot just above the knee). Meshy's rig has no finger bones, so the fingers keep
+// their modelled spread: on a knee that reads as a grip.
+const HANDS = Q.get('hands');
+function turnToward(b, from, to) {
+  const p = b.getWorldPosition(new THREE.Vector3());
+  const q = new THREE.Quaternion().setFromUnitVectors(from.clone().sub(p).normalize(), to.clone().sub(p).normalize());
+  const pw = b.parent.getWorldQuaternion(new THREE.Quaternion());
+  b.quaternion.premultiply(pw.clone().invert().multiply(q).multiply(pw));
+  model.updateMatrixWorld(true);
+}
+function handsOnKnees() {
+  for (const s of ['Left', 'Right']) {
+    const hand = bones[s + 'Hand'], fore = bones[s + 'ForeArm'], arm = bones[s + 'Arm'], hip = bones[s + 'UpLeg'], knee = bones[s + 'Leg'];
+    if (!hand || !fore || !arm || !hip || !knee) continue;
+    model.updateMatrixWorld(true);
+    const K = knee.getWorldPosition(new THREE.Vector3()), Hp = hip.getWorldPosition(new THREE.Vector3());
+    const target = Hp.lerp(K, num('kneeAt', 0.82)).add(new THREE.Vector3(0, num('kneeUp', 0.09), 0));
+    for (let it = 0; it < 12; it++) for (const b of [fore, arm]) turnToward(b, hand.getWorldPosition(new THREE.Vector3()), target);
+  }
+}
+function lookAtCamera(k) {
+  const head = bones.Head, front = bones.headfront;
+  if (!k || !head || !front) return;
+  model.updateMatrixWorld(true);
+  const hp = head.getWorldPosition(new THREE.Vector3());
+  const now = front.getWorldPosition(new THREE.Vector3()).sub(hp).normalize();
+  const want = camera.position.clone().sub(hp).normalize();
+  const full = new THREE.Quaternion().setFromUnitVectors(now, want);
+  for (const [name, share] of LOOK_SHARE) {
+    const b = bones[name];
+    if (!b) continue;
+    const q = new THREE.Quaternion().slerp(full, share * k);
+    const pw = b.parent.getWorldQuaternion(new THREE.Quaternion());
+    b.quaternion.premultiply(pw.clone().invert().multiply(q).multiply(pw));
+    model.updateMatrixWorld(true);
+  }
+}
+const ease = (k) => k * k * (3 - 2 * k);
+const lerp = (a, b, k) => a + (b - a) * k;
+
+async function load() {
+  const gltf = await new GLTFLoader().loadAsync('/model.glb');
+  const root = gltf.scene;
+  // stand it on the floor at the origin, 1.7 tall
+  const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3());
+  const k = 1.7 / size.y;
+  root.scale.setScalar(k);
+  root.position.set(-(box.min.x + size.x / 2) * k, -box.min.y * k, -(box.min.z + size.z / 2) * k);
+  scene.add(root);
+  model = root;
+  root.traverse((o) => { if (o.isMesh) o.frustumCulled = false; if (o.isBone) bones[o.name] = o; });
+  if (EYES) addEyes(root);
+  const clips = gltf.animations || [];
+  if (clips.length) {
+    const clip = (CLIP && (clips.find((c) => c.name === CLIP) || clips[+CLIP])) || clips[0];
+    mixer = new THREE.AnimationMixer(root);
+    action = mixer.clipAction(clip);
+    action.play();
+    window.clipInfo = { name: clip.name, duration: clip.duration, all: clips.map((c) => `${c.name} (${c.duration.toFixed(2)}s)`) };
+  } else window.clipInfo = { name: null, all: [] };
+}
+
+// Finds the face in the bind pose (a ray from in front of the head, at eye height) and pins two dots to the Head bone there.
+function addEyes(root) {
+  const head = bones.Head, front = bones.headfront, top = bones.head_end;
+  if (!head || !front || !top) { console.warn('eyes: no Head/headfront/head_end bones'); return; }
+  root.updateMatrixWorld(true);
+  const hp = head.getWorldPosition(new THREE.Vector3()), tp = top.getWorldPosition(new THREE.Vector3());
+  const fwd = front.getWorldPosition(new THREE.Vector3()).sub(hp).setY(0).normalize();
+  const side = new THREE.Vector3(0, 1, 0).cross(fwd).normalize();
+  const centre = hp.clone().lerp(tp, num('eyeH', 0.42));
+  const headH = tp.y - hp.y, gap = headH * num('eyeGap', 0.13), r = headH * num('eyeSize', 0.018);
+  const meshes = [];
+  root.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  const ray = new THREE.Raycaster();
+  const dotGeo = new THREE.SphereGeometry(r, 12, 8), dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  for (const s of [-1, 1]) {
+    const aim = centre.clone().addScaledVector(side, s * gap);
+    ray.set(aim.clone().addScaledVector(fwd, headH * 2), fwd.clone().negate());
+    const hit = ray.intersectObjects(meshes, false)[0];
+    const at = hit ? hit.point.addScaledVector(fwd, r * 0.6) : aim.addScaledVector(fwd, headH * 0.45);
+    const dot = new THREE.Mesh(dotGeo, dotMat);
+    dot.layers.set(EYE_LAYER);
+    dot.position.copy(head.worldToLocal(at));
+    dot.scale.divideScalar(head.getWorldScale(new THREE.Vector3()).x);
+    head.add(dot);
+    eyeDots.push(dot);
+  }
+}
+const eyeDots = [];
+// where the face is on screen this frame: around the eyes and down to the jaw (the Head bone), for the pure-black zone
+function placeFace() {
+  if (eyeDots.length < 2 || !bones.Head) return;
+  model.updateMatrixWorld(true);
+  const mid = eyeDots[0].getWorldPosition(new THREE.Vector3()).add(eyeDots[1].getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);
+  const jaw = bones.Head.getWorldPosition(new THREE.Vector3());
+  const c = mid.clone().lerp(jaw, 0.35), reach = mid.distanceTo(jaw) * num('faceR', 1.05);
+  const toPx = (v) => { const p = v.clone().project(camera); return new THREE.Vector2((p.x + 1) / 2 * W, (p.y + 1) / 2 * H); };
+  const C = toPx(c), side = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  post.uniforms.faceC.value.copy(C);
+  post.uniforms.faceR.value = toPx(c.clone().addScaledVector(side, reach)).distanceTo(C);
+  post.uniforms.face.value = 1;
+}
+
+window.frame = (i) => {
+  const t = i / FPS, k = ease(Math.min(1, t / DUR));
+  if (mixer) mixer.setTime(CLIP_AT + t * CLIP_SPEED);
+  if (HANDS === 'knees') handsOnKnees();
+  const az = THREE.MathUtils.degToRad(lerp(AZ[0], AZ[1], k)), d = lerp(DIST[0], DIST[1], k);
+  camera.position.set(Math.sin(az) * d, lerp(CAMH[0], CAMH[1], k), Math.cos(az) * d);
+  camera.lookAt(0, LOOK, 0);
+  // the light stays up and to the left of the camera, so the shading reads the same from every side
+  const la = az - 0.75;
+  key.position.set(Math.sin(la) * 4, 4.5, Math.cos(la) * 4);
+  if (LOOKUP) {
+    const lk = ease(Math.min(1, Math.max(0, (t - LOOKUP[0]) / (LOOKUP[1] - LOOKUP[0]))));
+    lookAtCamera(lk);
+    // the eyes smoulder while the head is down, ignite as it comes up, flare once when they meet yours, then settle
+    const flare = Math.sin(Math.PI * Math.min(1, Math.max(0, (t - LOOKUP[1] + 0.15) / 0.7)));
+    post.uniforms.eyeK.value = 0.3 + 0.7 * lk + 0.45 * flare;
+  }
+  post.uniforms.seed.value = Math.floor(t * BOIL) * 1.618 % 97;
+  scene.overrideMaterial = nrmMat; renderer.setRenderTarget(nrmRT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+  scene.overrideMaterial = litMat; renderer.setRenderTarget(litRT); renderer.clear(); renderer.render(scene, camera);
+  if (EYES) {
+    camera.updateMatrixWorld();
+    placeFace();
+    scene.overrideMaterial = blackMat; renderer.setRenderTarget(eyeRT); renderer.clear(); renderer.render(scene, camera);
+    scene.overrideMaterial = null; camera.layers.set(EYE_LAYER); renderer.autoClear = false;
+    renderer.render(scene, camera);
+    renderer.autoClear = true; camera.layers.set(0);
+  }
+  scene.overrideMaterial = null; renderer.setRenderTarget(null); renderer.clear(); renderer.render(quadScene, quadCam);
+  return renderer.domElement.toDataURL('image/png');
+};
+window.ready = load().then(() => window.clipInfo);
+</script>
+</body>
+</html>
