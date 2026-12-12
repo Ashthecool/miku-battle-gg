@@ -25,6 +25,7 @@
 //                             --cam=az,dist,h,look overrides the keyed camera (to check a pose from another side)
 //   --seat=0                  with --room a rounded seat fills out the figure's hips (Meshy's skinning flattens them when
 //                             it sits); --seat=0 leaves it out, --seat=1 adds it without a room; --seatSize, --seatAt tune it
+//   --shadows=0               with --room the room's lights cast shadows (the figure's too); 0 turns them off
 //   --probe=<frame>           only print where the figure's joints are at that frame (to place the set)
 //   --alpha             see-through background (WebM VP9 with alpha) instead of paper
 //   --clips                   only print the GLB's animation clips
@@ -37,7 +38,7 @@ const [model, out] = argv.filter((a) => !a.startsWith('--'));
 if (!model || !out) { console.error('usage: node tools/sketch3d/render.js <model.glb> <out dir> [--options]'); process.exit(1); }
 const opts = Object.fromEntries(argv.filter((a) => a.startsWith('--')).map((a) => { const [k, v] = a.slice(2).split('='); return [k, v ?? '1']; }));
 const HERE = __dirname;
-const MIME = { '.html': 'text/html', '.js': 'application/javascript', '.glb': 'model/gltf-binary', '.json': 'application/json' };
+const MIME = { '.html': 'text/html', '.js': 'application/javascript', '.glb': 'model/gltf-binary', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
 
 function serve() {
   const server = http.createServer((req, res) => {

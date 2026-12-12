@@ -34,7 +34,8 @@ document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(num('fov', 32), W / H, 0.05, 30);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 0.55));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x404040, 0.55);
+scene.add(hemi);
 const key = new THREE.DirectionalLight(0xffffff, 2.2);
 key.position.set(-2.5, 4, 3);
 scene.add(key);
@@ -56,6 +57,15 @@ blackMat.side = THREE.DoubleSide;
 // on night-dark paper while the figure stays charcoal. idRT marks the figure's pixels (white, hidden behind the set
 // where the set is in front) so the post shader knows which style each pixel gets.
 const ROOM = Q.get('room') === '1', FIG_LAYER = 3;
+// shadows (with --room, unless --shadows=0): the room's own lights (the lamp, "lights", the moon through the window)
+// cast them, the figure included; the key light that follows the camera does not. Drawn once a frame, before the passes.
+const SHADOWS = ROOM && Q.get('shadows') !== '0', ROOM_KEY = num('roomKey', 0.3), ROOM_HEMI = num('roomHemi', 0.75);
+renderer.shadowMap.enabled = SHADOWS; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+const castShadows = (l, near = 0.05) => {
+  if (!SHADOWS) return l;
+  l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -0.002; l.shadow.normalBias = 0.02; l.shadow.camera.near = near;
+  return l;
+};
 const idRT = rt();
 // and the set's own colours, lit (with --room): the calm look, before the mood darkens it into chalk
 const colRT = rt();
@@ -301,7 +311,7 @@ async function load() {
   root.position.set(-(box.min.x + size.x / 2) * k, -box.min.y * k, -(box.min.z + size.z / 2) * k);
   scene.add(root);
   model = root;
-  root.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.layers.enable(FIG_LAYER); if (ROOM) o.material = new THREE.MeshLambertMaterial({ color: 0x050508 }); } if (o.isBone) bones[o.name] = o; });
+  root.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.layers.enable(FIG_LAYER); if (ROOM) { o.material = new THREE.MeshLambertMaterial({ color: 0x050508 }); o.castShadow = o.receiveShadow = true; } } if (o.isBone) bones[o.name] = o; });
   if (EYES) addEyes(root);
   if ((ROOM && Q.get('seat') !== '0') || Q.get('seat') === '1') addSeat(root);
   // each frame starts from the rest pose: the clip doesn't animate every bone, and the turns added on top must not pile up
@@ -415,7 +425,14 @@ async function buildRoom() {
   for (const p of R.frames || []) {
     const w = p.wall || 'back';
     paintAs = C.frame; flat(w, p.w, p.h, 0.03, p.x, p.y, 0.015);
-    paintAs = p.picture || C.picture; flat(w, p.w - 0.07, p.h - 0.07, 0.01, p.x, p.y, 0.032);
+    paintAs = p.picture || C.picture;
+    const pic = flat(w, p.w - 0.07, p.h - 0.07, 0.01, p.x, p.y, 0.032);
+    // image: a picture file next to room.json, shown in the frame (the calm look; the chalk look draws its edges)
+    if (p.image) {
+      const tex = await new THREE.TextureLoader().loadAsync('/room/' + p.image);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      pic.material = new THREE.MeshLambertMaterial({ map: tex });
+    }
   }
   // the rug, with a pale border band and an inner field (rug.border)
   if (R.rug) {
@@ -433,6 +450,7 @@ async function buildRoom() {
     paintAs = b.color || C.frame;
     box(b.size[0], b.size[1], b.size[2], b.at[0], b.at[1] + b.size[1] / 2, b.at[2]).rotation.y = THREE.MathUtils.degToRad(b.rot || 0);
   }
+  set.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
   scene.add(set);
   // Each prop is its own object (id, default its GLB's name): a lamp, a pillow or a bottle stands on another prop with
   // on: "<id>" (y then counts from that prop's top), so the furniture stays bare and what sits on it can be moved,
@@ -481,6 +499,8 @@ async function buildRoom() {
         o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere();
       }
       o.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+      // shadow: false for a prop a light sits inside (a lampshade), so it doesn't put the room in its shade
+      o.castShadow = p.shadow !== false; o.receiveShadow = true;
     });
     if (K) {
       const c2 = kb.getCenter(new THREE.Vector3());
@@ -490,12 +510,16 @@ async function buildRoom() {
     tops[id] = bb.max.y;
   }
   // moonlight: a soft light from outside the window, onto the floor, the bed and the tops of things
-  if (R.moon) { const m = new THREE.DirectionalLight(0xffffff, R.moon[3] ?? 0.8); m.position.set(R.moon[0], R.moon[1], R.moon[2]); scene.add(m); }
-  if (R.lamp) { lamp = new THREE.PointLight(0xffe2b0, R.lamp[3] ?? 3, 4, 1.5); lamp.position.set(R.lamp[0], R.lamp[1], R.lamp[2]); lamp.userData.base = lamp.intensity; scene.add(lamp); }
+  if (R.moon) {
+    const m = castShadows(new THREE.DirectionalLight(0xffffff, R.moon[3] ?? 0.8), 0.5); m.position.set(R.moon[0], R.moon[1], R.moon[2]);
+    Object.assign(m.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, far: 14 }); m.shadow.mapSize.set(2048, 2048);
+    scene.add(m);
+  }
+  if (R.lamp) { lamp = castShadows(new THREE.PointLight(0xffe2b0, R.lamp[3] ?? 3, 4, 1.5)); lamp.position.set(R.lamp[0], R.lamp[1], R.lamp[2]); lamp.userData.base = lamp.intensity; scene.add(lamp); }
   // a light that can come on inside the room on cue (the "glow" key), e.g. from an opening wardrobe
   // more small lights that stay on: [x, y, z, strength, colour]
-  for (const l of R.lights || []) { const p = new THREE.PointLight(l[4] || 0xffe2b0, l[3] ?? 1, 2.5, 1.5); p.position.set(l[0], l[1], l[2]); scene.add(p); }
-  if (R.glow) { glow = new THREE.PointLight(0xffffff, 0, 3.5, 1.2); glow.position.set(R.glow[0], R.glow[1], R.glow[2]); scene.add(glow); }
+  for (const l of R.lights || []) { const p = castShadows(new THREE.PointLight(l[4] || 0xffe2b0, l[3] ?? 1, 2.5, 1.5)); p.position.set(l[0], l[1], l[2]); scene.add(p); }
+  if (R.glow) { glow = castShadows(new THREE.PointLight(0xffffff, 0, 3.5, 1.2)); glow.position.set(R.glow[0], R.glow[1], R.glow[2]); scene.add(glow); }
 }
 // where the figure's joints are at a frame (for placing the set around a pose)
 window.probe = (i) => {
@@ -518,7 +542,7 @@ function addSeat(root) {
   const seat = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshLambertMaterial({ color: 0x050508 }));
   seat.scale.set(half * sz[0], half * sz[1], half * sz[2]);
   seat.position.copy(l.lerp(r, 0.5)).add(new THREE.Vector3(0, half * off[0], half * off[1]));
-  seat.layers.enable(FIG_LAYER); seat.frustumCulled = false;
+  seat.layers.enable(FIG_LAYER); seat.frustumCulled = false; seat.castShadow = true;
   scene.add(seat);
   hips.attach(seat);
 }
@@ -643,6 +667,7 @@ window.frame = (i) => {
     post.uniforms.eyeK.value = 0.3 + 0.7 * lk + 0.45 * flare;
   }
   post.uniforms.seed.value = Math.floor((T0 + t) * BOIL) * 1.618 % 97;
+  if (SHADOWS) renderer.shadowMap.needsUpdate = true;
   scene.overrideMaterial = nrmMat; renderer.setRenderTarget(nrmRT); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
   scene.overrideMaterial = litMat; renderer.setRenderTarget(litRT); renderer.clear(); renderer.render(scene, camera);
   if (EYES) {
@@ -655,7 +680,12 @@ window.frame = (i) => {
     renderer.autoClear = true; camera.layers.set(0);
   }
   if (ROOM) {
+    // the set's colours are lit mostly by its own lights, so their shadows show: the key light that follows the camera
+    // and the sky light are turned down for this pass (--roomKey, --roomHemi: how much of them is left)
+    const k0 = key.intensity, h0 = hemi.intensity;
+    key.intensity = k0 * ROOM_KEY; hemi.intensity = h0 * ROOM_HEMI;
     scene.overrideMaterial = null; renderer.setRenderTarget(colRT); renderer.clear(); renderer.render(scene, camera);
+    key.intensity = k0; hemi.intensity = h0;
     // the figure mask: everything black first (for the depth), then the figure white on top where it is in front
     scene.overrideMaterial = blackMat; renderer.setRenderTarget(idRT); renderer.clear(); renderer.render(scene, camera);
     scene.overrideMaterial = whiteMat; camera.layers.set(FIG_LAYER); renderer.autoClear = false;

@@ -82,7 +82,17 @@ Each prop in `room.json` `props`:
   curtains, say. `at` is then where that part stands. A negative `stretch` x mirrors it, for the other side.
 - `tilt: [x, z]` degrees turns the model over before `rot`. Meshy often makes soft things standing up: lay a pillow
   flat with `[90, 0]`, and flatten it further with `stretch` on its thin axis (z before the tilt).
+- `shadow: false` for a prop with a light inside it (a lampshade), or it shades the whole room.
 - `hide: true` leaves it out without deleting it.
+
+The room's lights (`lamp`, `lights`, `moon`) cast shadows, the figure's included; `--shadows=0` turns them off. A
+picture frame takes `image`: a picture file next to room.json, cropped to the frame's shape (`ffmpeg ... crop`). Use a
+2D image from the game's own art (game/assets/backgrounds) rather than generating one.
+
+**Moving furniture the figure sits on.** The figure and every camera key are fixed around the origin, so move the
+room around the bed instead: the walls, and everything standing against them, by the same amount. Then check that
+every keyed camera is still inside the walls (`x = sin(az)·dist`, `z = cos(az)·dist`). A camera outside shows only
+a wall.
 
 Props are placed in order, so list the furniture before what stands on it. Meshy often gives more than it was asked
 for, for example a pair of curtains when the prompt asked for one panel. Use `keep`, not a new task.
