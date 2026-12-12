@@ -281,6 +281,35 @@ function bindHands() {
   }
 }
 // spot: (side) => [x, y, z] the hand reaches for instead and how much it still rests (1 resting, 0 at the spot)
+// --grip: Meshy's rig has no finger bones, so a hand modelled holding a knee (a right hand, palm down, cut at the wrist)
+// stands in for each resting hand: the rig's own hand shrinks into the wrist and this one sits on the wrist joint,
+// fingers along the thigh (mirrored for the left). A reaching hand is the rig's own again.
+const GRIP = Q.get('grip') === '1', grips = {};
+async function loadGrip() {
+  const g = (await new GLTFLoader().loadAsync('/grip.glb')).scene;
+  g.updateMatrixWorld(true);
+  let geo = null;
+  g.traverse((o) => { if (o.isMesh && !geo) geo = o.geometry.clone().applyMatrix4(o.matrixWorld); });
+  const p = geo.attributes.position, v = new THREE.Vector3(), bb = new THREE.Box3().setFromBufferAttribute(p);
+  // the wrist: the cut end (lowest z); the fingertips: the lowest points
+  const W0 = new THREE.Vector3(), F0 = new THREE.Vector3(); let nw = 0, nf = 0;
+  const zc = bb.min.z + (bb.max.z - bb.min.z) * 0.06, yc = bb.min.y + (bb.max.y - bb.min.y) * 0.08;
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); if (v.z < zc) { W0.add(v); nw++; } if (v.y < yc) { F0.add(v); nf++; } }
+  W0.divideScalar(nw); F0.divideScalar(nf);
+  const fz = F0.clone().sub(W0); fz.y = 0; fz.normalize();
+  const up = new THREE.Vector3(0, 1, 0), fx = up.clone().cross(fz);
+  // into hand space: the wrist at the origin, the fingers toward +z, the back of the hand up
+  geo.applyMatrix4(new THREE.Matrix4().makeBasis(fx, up, fz).transpose().multiply(new THREE.Matrix4().makeTranslation(-W0.x, -W0.y, -W0.z)));
+  geo.computeBoundingBox();
+  const k = num('gripSize', 0.15) / (geo.boundingBox.max.z - geo.boundingBox.min.z);
+  geo.scale(k, k, k); geo.computeVertexNormals();
+  for (const s of ['Right', 'Left']) {
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x050508 }));
+    if (s === 'Left') m.scale.x = -1;
+    m.visible = false; m.frustumCulled = false; m.layers.enable(FIG_LAYER); m.castShadow = m.receiveShadow = true;
+    scene.add(m); grips[s] = m;
+  }
+}
 function handsOnKnees(spot) {
   const hl = bones.LeftUpLeg, hr = bones.RightUpLeg;
   if (!hl || !hr) return;
@@ -311,6 +340,17 @@ function handsOnKnees(spot) {
     const E = S.clone().addScaledVector(u, a * ca).addScaledVector(v, a * Math.sqrt(1 - ca * ca));
     turnToward(arm, wp(fore), E);
     turnToward(fore, wp(hand), target);
+    const gm = grips[s], held = gm && w > 0.5;
+    if (gm) {
+      gm.visible = held; hand.scale.setScalar(held ? 0.02 : 1); model.updateMatrixWorld(true);
+      if (held) {
+        const D = THREE.MathUtils.degToRad(num('gripTilt', 0));
+        const gz = thigh.clone().multiplyScalar(Math.cos(D)).addScaledVector(up, -Math.sin(D)).normalize();
+        const gy = up.clone().addScaledVector(gz, -up.dot(gz)).normalize();
+        gm.position.copy(wp(hand));
+        gm.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(gy.clone().cross(gz), gy, gz));
+      }
+    }
     if (!hand.userData.k || w < 0.01) continue;
     // the hand flat on the thigh, fingers tipped down over the knee
     const D = THREE.MathUtils.degToRad(REST.drape);
@@ -400,6 +440,7 @@ async function load() {
   // each frame starts from the rest pose: the clip doesn't animate every bone, and the turns added on top must not pile up
   for (const b of Object.values(bones)) b.userData.rest = b.quaternion.clone();
   bindHands();
+  if (GRIP) await loadGrip();
   if (ROOM) await buildRoom();
   if (KEYS) {
     const K = await (await fetch('/keys.json')).json();

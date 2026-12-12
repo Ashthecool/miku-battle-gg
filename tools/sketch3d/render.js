@@ -28,6 +28,8 @@
 //                             it sits); --seat=0 leaves it out, --seat=1 adds it without a room; --seatSize, --seatAt tune it
 //   --steps=8                 with --keys the figure moves at that many poses a second, held between (stop motion), while
 //                             the camera and room stay smooth
+//   --grip=<hand.glb>         with --keys a hand modelled holding a knee (a right hand, palm down, wrist at its lowest z;
+//                             mirrored for the left) takes the place of each resting hand; --gripSize=0.15 its length
 //   --shadows=0               with --room the room's lights cast shadows (the figure's too); 0 turns them off
 //   --probe=<frame>           only print where the figure's joints are at that frame (to place the set)
 //   --alpha             see-through background (WebM VP9 with alpha) instead of paper
@@ -49,9 +51,10 @@ function serve() {
     const roomDir = opts.room && path.dirname(path.resolve(opts.room));
     const file = rel === '/model.glb' ? path.resolve(model)
       : rel === '/keys.json' && opts.keys ? path.resolve(opts.keys)
+      : rel === '/grip.glb' && opts.grip ? path.resolve(opts.grip)
       : rel.startsWith('/room/') && roomDir ? path.join(roomDir, rel === '/room/room.json' ? path.basename(opts.room) : rel.slice(6))
       : path.join(HERE, rel === '/' ? 'render.html' : rel);
-    if (rel !== '/model.glb' && rel !== '/keys.json' && !file.startsWith(roomDir || HERE) && !file.startsWith(HERE)) { res.writeHead(403); return res.end(); }
+    if (rel !== '/model.glb' && rel !== '/keys.json' && rel !== '/grip.glb' && !file.startsWith(roomDir || HERE) && !file.startsWith(HERE)) { res.writeHead(403); return res.end(); }
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
@@ -65,6 +68,7 @@ function serve() {
   const q = new URLSearchParams(Object.fromEntries(Object.entries(opts).filter(([k]) => !['clips', 'probe'].includes(k))));
   if (opts.room) q.set('room', '1');
   if (opts.keys) q.set('keys', '1');
+  if (opts.grip) q.set('grip', '1');
   const url = `http://127.0.0.1:${server.address().port}/render.html?${q}`;
   const { chromium } = playwright();
   // a real GPU when there is one: SwiftShader is slow but works the same
